@@ -1,14 +1,18 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 import { loadCommitConfig } from "../config/load-config.ts";
-import { collectGitChanges } from "../git/collect-changes.ts";
+import { collectGitChanges, resolveGitRepositoryRoot } from "../git/collect-changes.ts";
+import { collectRecentCommitSubjects } from "../git/commit-history.ts";
 import { createGitCommit } from "../git/commit.ts";
 import { GitClient } from "../git/git-client.ts";
+import { GenerationCancelledError } from "../llm/generate-message.ts";
 import { buildCommitPrompt } from "../prompt/build-prompt.ts";
 import { generateWithWorkingState } from "../ui/generation-loader.ts";
 import { showCommitReviewDialog } from "../ui/review-dialog.ts";
 
 const STATUS_KEY = "pi-ai-git-commit";
+const CANCELLED_MESSAGE =
+  "Cancelled. The Git staging area was not modified and no commit was created.";
 
 /** 设置扩展状态栏文本。 */
 function setStatus(ctx: ExtensionCommandContext, message: string | undefined): void {
@@ -21,8 +25,9 @@ export async function runCommitFlow(
   ctx: ExtensionCommandContext,
   instruction: string,
 ): Promise<void> {
-  const config = await loadCommitConfig(ctx.cwd);
   const git = new GitClient(pi);
+  const repositoryRoot = await resolveGitRepositoryRoot(git, ctx.cwd);
+  const config = await loadCommitConfig(repositoryRoot);
   let previousMessage: string | undefined;
 
   for (;;) {
@@ -30,11 +35,23 @@ export async function runCommitFlow(
     let context;
     let generated;
     try {
-      context = await collectGitChanges(git, ctx.cwd, config.changeSource, config.maxDiffChars);
+      context = await collectGitChanges(
+        git,
+        repositoryRoot,
+        config.changeSource,
+        config.maxDiffChars,
+      );
+      const recentCommitSubjects = await collectRecentCommitSubjects(
+        git,
+        context.root,
+        config.commitHistoryCount,
+      );
       const prompt = buildCommitPrompt(context, {
         language: config.language,
+        instructions: config.instructions ?? undefined,
         instruction,
         previousMessage,
+        recentCommitSubjects,
       });
       generated = await generateWithWorkingState(
         config,
@@ -42,16 +59,22 @@ export async function runCommitFlow(
         ctx,
         previousMessage !== undefined,
       );
+    } catch (error) {
+      // 用户主动取消生成不是失败，降级为与审阅取消一致的普通提示。
+      if (error instanceof GenerationCancelledError) {
+        ctx.ui.notify(CANCELLED_MESSAGE, "info");
+        return;
+      }
+      throw error;
     } finally {
       setStatus(ctx, undefined);
     }
 
-    const review = await showCommitReviewDialog(generated, context, ctx);
+    const review = await showCommitReviewDialog(generated, context, ctx, {
+      signoff: config.signoff,
+    });
     if (review.action === "cancel") {
-      ctx.ui.notify(
-        "Cancelled. The Git staging area was not modified and no commit was created.",
-        "info",
-      );
+      ctx.ui.notify(CANCELLED_MESSAGE, "info");
       return;
     }
     if (review.action === "regenerate") {
@@ -62,7 +85,9 @@ export async function runCommitFlow(
 
     setStatus(ctx, "Creating Git commit…");
     try {
-      const result = await createGitCommit(git, context, review.message);
+      const result = await createGitCommit(git, context, review.message, {
+        signoff: config.signoff,
+      });
       ctx.ui.notify(`Commit created ${result.hash}\n${review.message}`, "info");
       return;
     } finally {

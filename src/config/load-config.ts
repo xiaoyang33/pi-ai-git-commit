@@ -13,6 +13,7 @@ import {
 
 const INTERNAL_CONFIG_PATH = fileURLToPath(new URL("../../config/default.json", import.meta.url));
 const CONFIG_FILE_NAME = "ai-git-commit.json";
+const MAX_INSTRUCTIONS_CHARS = 16_000;
 
 /** 判断未知值是否为普通对象。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -67,6 +68,26 @@ function parseConfigLayer(value: unknown, sourcePath: string): Partial<CommitCon
       throw new Error(`Configuration ${sourcePath}: prompt must be a non-empty string.`);
     }
     parsed.prompt = value.prompt;
+  }
+
+  if ("instructions" in value) {
+    if (
+      value.instructions !== null &&
+      (typeof value.instructions !== "string" || !value.instructions.trim())
+    ) {
+      throw new Error(
+        `Configuration ${sourcePath}: instructions must be a non-empty string or null.`,
+      );
+    }
+    if (
+      typeof value.instructions === "string" &&
+      Array.from(value.instructions).length > MAX_INSTRUCTIONS_CHARS
+    ) {
+      throw new Error(
+        `Configuration ${sourcePath}: instructions must not exceed ${MAX_INSTRUCTIONS_CHARS} characters.`,
+      );
+    }
+    parsed.instructions = value.instructions as string | null;
   }
 
   if ("changeSource" in value) {
@@ -133,6 +154,42 @@ function parseConfigLayer(value: unknown, sourcePath: string): Partial<CommitCon
     parsed.maxOutputTokens = value.maxOutputTokens;
   }
 
+  if ("commitHistoryCount" in value) {
+    if (
+      typeof value.commitHistoryCount !== "number" ||
+      !Number.isInteger(value.commitHistoryCount) ||
+      value.commitHistoryCount < 0 ||
+      value.commitHistoryCount > 50
+    ) {
+      throw new Error(
+        `Configuration ${sourcePath}: commitHistoryCount must be an integer from 0 to 50.`,
+      );
+    }
+    parsed.commitHistoryCount = value.commitHistoryCount;
+  }
+
+  if ("signoff" in value) {
+    if (typeof value.signoff !== "boolean") {
+      throw new Error(`Configuration ${sourcePath}: signoff must be a boolean.`);
+    }
+    parsed.signoff = value.signoff;
+  }
+
+  if ("timeoutMs" in value) {
+    if (
+      value.timeoutMs !== null &&
+      (typeof value.timeoutMs !== "number" ||
+        !Number.isInteger(value.timeoutMs) ||
+        value.timeoutMs < 1_000 ||
+        value.timeoutMs > 600_000)
+    ) {
+      throw new Error(
+        `Configuration ${sourcePath}: timeoutMs must be an integer from 1000 to 600000, or null.`,
+      );
+    }
+    parsed.timeoutMs = value.timeoutMs as number | null;
+  }
+
   return parsed;
 }
 
@@ -140,12 +197,16 @@ function parseConfigLayer(value: unknown, sourcePath: string): Partial<CommitCon
 function requireCompleteConfig(value: Partial<CommitConfig>, sourcePath: string): CommitConfig {
   const requiredKeys: Array<keyof CommitConfig> = [
     "prompt",
+    "instructions",
     "changeSource",
     "language",
     "provider",
     "model",
     "maxDiffChars",
     "maxOutputTokens",
+    "commitHistoryCount",
+    "signoff",
+    "timeoutMs",
   ];
   const missing = requiredKeys.filter((key) => !(key in value));
   if (missing.length > 0) {

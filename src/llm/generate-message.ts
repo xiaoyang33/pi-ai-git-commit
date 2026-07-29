@@ -4,6 +4,7 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { complete, type UserMessage } from "@earendil-works/pi-ai/compat";
 
 import { formatSafeErrorDetail, parseCommitCompletionResponse } from "./parse-response.ts";
+import { createRequestAbortContext, type RequestAbortCause } from "./request-abort.ts";
 
 type SelectedModel = NonNullable<ExtensionCommandContext["model"]>;
 type ModelAuthResult = Awaited<
@@ -53,6 +54,31 @@ async function getModelAuth(
   }
 }
 
+/** 用户主动取消生成时抛出的专用错误，供上层降级为普通提示而非错误。 */
+export class GenerationCancelledError extends Error {
+  /** 使用固定的取消文案并标记错误名称。 */
+  constructor() {
+    super("Commit message generation was cancelled.");
+    this.name = "GenerationCancelledError";
+  }
+}
+
+/** 将已记录的中止来源转换为准确且可执行的用户错误。 */
+function createGenerationAbortError(
+  cause: RequestAbortCause | undefined,
+  timeoutMs: number | null,
+): Error | undefined {
+  if (cause === "timeout") {
+    return new Error(
+      `Commit message generation timed out after ${timeoutMs} ms. Increase timeoutMs in ai-git-commit.json, or set it to null to disable the timeout.`,
+    );
+  }
+  if (cause === "external") {
+    return new GenerationCancelledError();
+  }
+  return undefined;
+}
+
 /** 使用选定模型发起独立的侧通道调用并生成提交信息。 */
 export async function generateCommitMessage(
   config: CommitConfig,
@@ -75,6 +101,7 @@ export async function generateCommitMessage(
     content: [{ type: "text", text: prompt }],
     timestamp: Date.now(),
   };
+  const abortContext = createRequestAbortContext(config.timeoutMs, signal);
 
   let response: Awaited<ReturnType<typeof complete>>;
   try {
@@ -88,18 +115,26 @@ export async function generateCommitMessage(
         apiKey: auth.apiKey,
         headers: auth.headers,
         env: auth.env,
-        signal,
+        signal: abortContext.signal,
         maxTokens: maxOutputTokens,
         cacheRetention: "none",
       },
     );
   } catch (error) {
-    if (signal?.aborted) {
-      throw new Error("Commit message generation was cancelled.");
+    const abortError = createGenerationAbortError(abortContext.getCause(), config.timeoutMs);
+    if (abortError) {
+      throw abortError;
     }
     throw new Error(
       `Model request for ${modelLabel} failed before a response was returned: ${formatSafeErrorDetail(error)} Check provider, model, credentials, base URL, and network connection.`,
     );
+  } finally {
+    abortContext.dispose();
+  }
+
+  const abortError = createGenerationAbortError(abortContext.getCause(), config.timeoutMs);
+  if (abortError) {
+    throw abortError;
   }
 
   return {

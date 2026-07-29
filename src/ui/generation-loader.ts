@@ -2,12 +2,13 @@ import type { CommitConfig, GeneratedCommitMessage } from "../types.ts";
 
 import { BorderedLoader, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
-import { generateCommitMessage } from "../llm/generate-message.ts";
+import { GenerationCancelledError, generateCommitMessage } from "../llm/generate-message.ts";
 
 interface GenerationOutcome {
   ok: boolean;
   generated?: GeneratedCommitMessage;
   error?: string;
+  cancelled?: boolean;
 }
 
 /** 把未知错误转换为可跨 UI 边界传递的文本。 */
@@ -33,12 +34,17 @@ export async function generateWithWorkingState(
 
   const outcome = await ctx.ui.custom<GenerationOutcome>((tui, theme, _keybindings, done) => {
     const loader = new BorderedLoader(tui, theme, message, {
-      cancellable: false,
+      cancellable: true,
     });
 
     generateCommitMessage(config, prompt, ctx, loader.signal).then(
       (generated) => done({ ok: true, generated }),
-      (error: unknown) => done({ ok: false, error: getGenerationError(error) }),
+      (error: unknown) =>
+        done({
+          ok: false,
+          error: getGenerationError(error),
+          cancelled: error instanceof GenerationCancelledError,
+        }),
     );
 
     return loader;
@@ -48,6 +54,10 @@ export async function generateWithWorkingState(
     throw new Error("The commit message loading view closed unexpectedly.");
   }
   if (!outcome.ok || !outcome.generated) {
+    // 跨 UI 边界只能传递纯数据，这里按标记还原取消错误类型。
+    if (outcome.cancelled) {
+      throw new GenerationCancelledError();
+    }
     throw new Error(outcome.error || "Failed to generate commit message.");
   }
   return outcome.generated;

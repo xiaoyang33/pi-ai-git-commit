@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import {
   formatSafeErrorDetail,
   parseCommitCompletionResponse,
   type CommitCompletionResponse,
 } from "../src/llm/parse-response.ts";
+import { createRequestAbortContext } from "../src/llm/request-abort.ts";
 
 const CONTEXT = { modelLabel: "provider/model", maxOutputTokens: 2048 };
 
@@ -113,4 +115,30 @@ test("parseCommitCompletionResponse 拒绝包含 NUL 的消息", () => {
     () => parseCommitCompletionResponse(createTextResponse("feat: bad\0message"), CONTEXT),
     /NUL/,
   );
+});
+
+test("createRequestAbortContext 将 timeout 记录为首个中止来源", async () => {
+  const context = createRequestAbortContext(5);
+  await delay(15);
+  assert.equal(context.signal?.aborted, true);
+  assert.equal(context.getCause(), "timeout");
+  context.dispose();
+});
+
+test("createRequestAbortContext 保留先发生的外部取消来源", async () => {
+  const externalController = new AbortController();
+  const context = createRequestAbortContext(10, externalController.signal);
+  externalController.abort();
+  await delay(20);
+  assert.equal(context.signal?.aborted, true);
+  assert.equal(context.getCause(), "external");
+  context.dispose();
+});
+
+test("createRequestAbortContext dispose 后不会继续触发 timeout", async () => {
+  const context = createRequestAbortContext(5);
+  context.dispose();
+  await delay(15);
+  assert.equal(context.signal?.aborted, false);
+  assert.equal(context.getCause(), undefined);
 });

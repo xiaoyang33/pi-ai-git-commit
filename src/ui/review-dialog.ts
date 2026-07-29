@@ -6,11 +6,16 @@ const EDIT_OPTION = "Edit Message";
 const REGENERATE_OPTION = "Regenerate";
 const CANCEL_OPTION = "Cancel";
 
+export interface CommitReviewOptions {
+  signoff?: boolean;
+}
+
 /** 显示生成结果，支持手动编辑消息，并让用户选择提交、重新生成或取消。 */
 export async function showCommitReviewDialog(
   generated: GeneratedCommitMessage,
   context: GitChangeContext,
   ctx: ExtensionCommandContext,
+  options: CommitReviewOptions = {},
 ): Promise<CommitReviewResult> {
   const sourceLabel = context.resolvedSource === "staged" ? "Staged changes" : "All changes";
   let message = generated.message;
@@ -18,13 +23,14 @@ export async function showCommitReviewDialog(
 
   for (;;) {
     const editedLabel = edited ? " · edited" : "";
-    const title = [
+    const titleSections = [
       `Generated Commit · ${sourceLabel} · ${generated.modelLabel}${editedLabel}`,
-      "",
-      message,
-      "",
-      "Choose the next action:",
-    ].join("\n");
+    ];
+    if (options.signoff) {
+      titleSections.push("DCO sign-off enabled: Git will append a Signed-off-by trailer.");
+    }
+    titleSections.push("", message, "", "Choose the next action:");
+    const title = titleSections.join("\n");
 
     const selected = await ctx.ui.select(title, [
       COMMIT_OPTION,

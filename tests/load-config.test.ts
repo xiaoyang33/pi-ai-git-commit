@@ -46,6 +46,39 @@ describe("loadCommitConfig", () => {
     assert.equal(config.changeSource, "auto");
     assert.equal(config.provider, null);
     assert.equal(config.model, null);
+    assert.equal(config.instructions, null);
+    assert.equal(config.commitHistoryCount, 0);
+    assert.equal(config.signoff, false);
+    assert.equal(config.timeoutMs, null);
+  });
+
+  it("新增字段可被各层配置覆盖并校验", async () => {
+    await writeGlobalConfig({ instructions: "Never use emoji.", signoff: true });
+    await writeProjectConfig({ commitHistoryCount: 10, timeoutMs: 30_000 });
+
+    const config = await loadCommitConfig(projectDir);
+
+    assert.equal(config.instructions, "Never use emoji.");
+    assert.equal(config.signoff, true);
+    assert.equal(config.commitHistoryCount, 10);
+    assert.equal(config.timeoutMs, 30_000);
+  });
+
+  it("新增字段非法值时报错", async () => {
+    await writeProjectConfig({ instructions: "   " });
+    await assert.rejects(loadCommitConfig(projectDir), /instructions must be a non-empty string/);
+
+    await writeProjectConfig({ instructions: "x".repeat(16_001) });
+    await assert.rejects(loadCommitConfig(projectDir), /instructions must not exceed 16000/);
+
+    await writeProjectConfig({ commitHistoryCount: 51 });
+    await assert.rejects(loadCommitConfig(projectDir), /commitHistoryCount must be an integer/);
+
+    await writeProjectConfig({ signoff: "yes" });
+    await assert.rejects(loadCommitConfig(projectDir), /signoff must be a boolean/);
+
+    await writeProjectConfig({ timeoutMs: 500 });
+    await assert.rejects(loadCommitConfig(projectDir), /timeoutMs must be an integer/);
   });
 
   it("全局配置覆盖默认值", async () => {

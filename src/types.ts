@@ -10,12 +10,16 @@ export type ResolvedChangeSource = Exclude<ChangeSource, "auto">;
 
 export interface CommitConfig {
   prompt: string;
+  instructions: string | null;
   changeSource: ChangeSource;
   language: CommitLanguage;
   provider: string | null;
   model: string | null;
   maxDiffChars: number;
   maxOutputTokens: number;
+  commitHistoryCount: number;
+  signoff: boolean;
+  timeoutMs: number | null;
 }
 
 export interface GitChangeContext {

@@ -9,6 +9,7 @@ The extension creates local commits only. It never runs `git push`.
 - 🤖 Generates commit messages from staged, unstaged, and untracked changes through a separate LLM call, without switching the session model
 - ✅ Interactive review before anything is written: commit, edit the message in a multi-line editor, regenerate, or cancel
 - 🎯 One-time instructions: `/git-commit <instruction>` adjusts format and style for a single generation
+- 📌 Persistent preferences: the `instructions` option injects your style rules into every generation and can optionally use recent commit subjects as a style reference
 - 🌐 Output language switch (English, Simplified Chinese, Japanese, Korean, German, French) and a fully replaceable `prompt`
 - 🧹 Prompt budget management: filters lockfile, binary, and Base64 noise while keeping every file status visible in a structured summary
 - 🔒 Safety first: a repository fingerprint blocks committing unreviewed changes; never pushes, never bypasses hooks
@@ -79,7 +80,7 @@ Start Pi inside a Git repository that contains changes, then run:
 /git-commit
 ```
 
-Pi shows a Working indicator while the message is being generated. When generation finishes, choose one of the following actions:
+Pi shows a Working indicator while the message is being generated. Cancel the generation at any time with the cancel key (`Esc` by default); nothing is written to the repository. When generation finishes, choose one of the following actions:
 
 - `Commit Changes` — create a local commit with the reviewed message
 - `Edit Message` — open a multi-line editor prefilled with the message; the edited message returns to the review dialog before committing
@@ -160,22 +161,30 @@ Only fields that need to override the defaults are required. For example:
 {
   "language": "en",
   "changeSource": "auto",
+  "instructions": "Never use emoji. Always include a scope.",
   "provider": null,
   "model": null,
   "maxDiffChars": 60000,
-  "maxOutputTokens": 2048
+  "maxOutputTokens": 2048,
+  "commitHistoryCount": 0,
+  "signoff": false,
+  "timeoutMs": null
 }
 ```
 
-| Field             | Type                               | Default         | Description                                                                                                 |
-| ----------------- | ---------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `prompt`          | `string`                           | Built-in prompt | Completely replaces the default system prompt and controls message format and writing rules.                |
-| `changeSource`    | `staged \| all \| auto`            | `auto`          | Selects the Git changes to analyze and commit.                                                              |
-| `language`        | `en \| zh \| ja \| ko \| de \| fr` | `en`            | Output language of the generated message: English, Simplified Chinese, Japanese, Korean, German, or French. |
-| `provider`        | `string \| null`                   | `null`          | Provider for the separate generation model. Must be configured together with `model`.                       |
-| `model`           | `string \| null`                   | `null`          | Model ID for the separate generation model. Must be configured together with `provider`.                    |
-| `maxDiffChars`    | `number`                           | `60000`         | Character budget for change content sent to the model. Allowed range: 1000–500000.                          |
-| `maxOutputTokens` | `number`                           | `2048`          | Model output token limit, including reasoning tokens used by some models. Allowed range: 1–4096.            |
+| Field                | Type                               | Default         | Description                                                                                                 |
+| -------------------- | ---------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
+| `prompt`             | `string`                           | Built-in prompt | Completely replaces the default system prompt and controls message format and writing rules.                |
+| `instructions`       | `string \| null`                   | `null`          | Persistent style preferences appended to every generation. Maximum length: 16000 characters.                |
+| `changeSource`       | `staged \| all \| auto`            | `auto`          | Selects the Git changes to analyze and commit.                                                              |
+| `language`           | `en \| zh \| ja \| ko \| de \| fr` | `en`            | Output language of the generated message: English, Simplified Chinese, Japanese, Korean, German, or French. |
+| `provider`           | `string \| null`                   | `null`          | Provider for the separate generation model. Must be configured together with `model`.                       |
+| `model`              | `string \| null`                   | `null`          | Model ID for the separate generation model. Must be configured together with `provider`.                    |
+| `maxDiffChars`       | `number`                           | `60000`         | Character budget for change content sent to the model. Allowed range: 1000–500000.                          |
+| `maxOutputTokens`    | `number`                           | `2048`          | Model output token limit, including reasoning tokens used by some models. Allowed range: 1–4096.            |
+| `commitHistoryCount` | `number`                           | `0`             | Number of recent commit subjects injected as a style reference. `0` disables it. Allowed range: 0–50.       |
+| `signoff`            | `boolean`                          | `false`         | Adds a DCO `Signed-off-by` trailer by committing with `--signoff`.                                          |
+| `timeoutMs`          | `number \| null`                   | `null`          | Timeout for the generation request in milliseconds. `null` disables it. Allowed range: 1000–600000.         |
 
 Package defaults are loaded from `config/default.json` first, then the global configuration overrides them, and finally the project-level configuration overrides both:
 
@@ -206,6 +215,52 @@ Generate commit messages in Simplified Chinese:
   "language": "zh"
 }
 ```
+
+### Persistent instructions
+
+`instructions` appends persistent style preferences to every generation while keeping the built-in prompt and its safety rules:
+
+```json
+{
+  "instructions": "Never use emoji. Always include a scope."
+}
+```
+
+Precedence when rules conflict: one-time `/git-commit <instruction>` > persistent `instructions` > built-in defaults. The configured `language` remains authoritative. Set project-level `instructions` in `<project>/.pi/ai-git-commit.json` to enforce a different convention per repository. The maximum length is 16000 characters.
+
+### Commit history style reference
+
+`commitHistoryCount` is `0` by default, so no history is read. Set it to `N` (up to `50`) to inject the subjects of the `N` most recent commits (`git log --format=%s`) as a style reference, so generated messages match the existing repository conventions:
+
+```json
+{
+  "commitHistoryCount": 10
+}
+```
+
+The subjects are treated as untrusted reference data, never as instructions. Repositories with fewer commits than `N` or without history are handled silently.
+
+### DCO sign-off
+
+Set `signoff` to `true` to commit with `--signoff`, which appends the standard `Signed-off-by` trailer required by DCO-based projects such as the Linux kernel and many CNCF projects. The review dialog clearly indicates that Git will append the trailer:
+
+```json
+{
+  "signoff": true
+}
+```
+
+### Generation timeout
+
+By default the generation request waits until the model responds. Set `timeoutMs` to abort automatically on slow models or networks:
+
+```json
+{
+  "timeoutMs": 60000
+}
+```
+
+When the timeout is reached, the request is aborted and an error explains how to adjust the value. In TUI mode, the generation loader can also be cancelled manually. Allowed range: 1000–600000 milliseconds; `null` disables the timeout.
 
 ### Custom message format
 
@@ -352,8 +407,6 @@ Run the full validation pipeline (typecheck, lint, format check, tests, pack che
 pnpm install
 pnpm run validate
 ```
-
-See the [local debugging guide](https://github.com/xiaoyang33/pi-ai-git-commit/blob/main/docs/LOCAL_DEBUG.md) for isolated-config debugging and TUI log capture.
 
 ## License
 

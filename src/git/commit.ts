@@ -58,8 +58,9 @@ export async function createGitCommit(
   git: GitClient,
   original: GitChangeContext,
   message: string,
-  signal?: AbortSignal,
+  options?: { signoff?: boolean; signal?: AbortSignal },
 ): Promise<GitCommitResult> {
+  const signal = options?.signal;
   const normalizedMessage = validateCommitMessage(message);
   await assertRepositoryUnchanged(git, original, signal);
 
@@ -75,9 +76,14 @@ export async function createGitCommit(
 
   await assertIndexHasChanges(git, original.root, signal);
 
+  const commitArgs = ["commit", "--message", normalizedMessage];
+  if (options?.signoff) {
+    commitArgs.push("--signoff");
+  }
+
   let commitResult;
   try {
-    commitResult = await git.run(["commit", "--message", normalizedMessage], {
+    commitResult = await git.run(commitArgs, {
       cwd: original.root,
       signal,
       timeout: 120_000,

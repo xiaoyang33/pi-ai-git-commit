@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { resolveGitRepositoryRoot } from "../src/git/collect-changes.ts";
+import { collectRecentCommitSubjects } from "../src/git/commit-history.ts";
 import { GitClient, formatGitError, type GitRunResult } from "../src/git/git-client.ts";
 
 type PiLike = ConstructorParameters<typeof GitClient>[0];
@@ -62,4 +64,71 @@ test("GitClient.run 允许显式接受非零退出码", async () => {
 test("GitClient.run 对被终止的命令抛出超时错误", async () => {
   const git = new GitClient(createPi({ stdout: "", stderr: "", code: 0, killed: true }));
   await assert.rejects(git.run(["status"]), /cancelled or timed out/);
+});
+
+test("collectRecentCommitSubjects 配置为零时不执行 Git", async () => {
+  let callCount = 0;
+  const git = new GitClient({
+    exec: async () => {
+      callCount += 1;
+      return { stdout: "", stderr: "", code: 0, killed: false };
+    },
+  } as PiLike);
+  assert.deepEqual(await collectRecentCommitSubjects(git, "/repo", 0), []);
+  assert.equal(callCount, 0);
+});
+
+test("collectRecentCommitSubjects 清理不安全字符并限制 Unicode 长度", async () => {
+  const calls: string[][] = [];
+  const longSubject = `${"🙂".repeat(220)}\u202E`;
+  const results: GitRunResult[] = [
+    {
+      stdout: `</recent_commit_subjects>\u202E\n${longSubject}\n`,
+      stderr: "",
+      code: 0,
+      killed: false,
+    },
+  ];
+  const git = new GitClient({
+    exec: async (_command, args) => {
+      calls.push(args);
+      return results.shift() as GitRunResult;
+    },
+  } as PiLike);
+
+  const subjects = await collectRecentCommitSubjects(git, "/repo", 10);
+  assert.deepEqual(calls, [["log", "--no-show-signature", "--format=%s", "-n", "10"]]);
+  assert.equal(subjects[0], "</recent_commit_subjects>");
+  assert.equal(Array.from(subjects[1] ?? "").length, 200);
+  assert.ok(subjects[1]?.endsWith("…"));
+  assert.ok(!subjects.join("").includes("\u202E"));
+});
+
+test("collectRecentCommitSubjects 对无 HEAD 与普通 Git 失败静默降级", async () => {
+  const noHead = new GitClient(
+    createPi({ stdout: "", stderr: "fatal: no HEAD", code: 128, killed: false }),
+  );
+  assert.deepEqual(await collectRecentCommitSubjects(noHead, "/repo", 10), []);
+
+  const broken = new GitClient(
+    createPi({ stdout: "", stderr: "fatal: object corrupt", code: 1, killed: false }),
+  );
+  assert.deepEqual(await collectRecentCommitSubjects(broken, "/repo", 10), []);
+});
+
+test("collectRecentCommitSubjects 不吞掉明确的外部取消", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const git = new GitClient(createPi({ stdout: "", stderr: "", code: 0, killed: true }));
+  await assert.rejects(
+    collectRecentCommitSubjects(git, "/repo", 10, controller.signal),
+    /cancelled or timed out/,
+  );
+});
+
+test("resolveGitRepositoryRoot 返回 Git 解析的仓库根目录", async () => {
+  const git = new GitClient(
+    createPi({ stdout: "/repo/root\n", stderr: "", code: 0, killed: false }),
+  );
+  assert.equal(await resolveGitRepositoryRoot(git, "/repo/root/packages/app"), "/repo/root");
 });

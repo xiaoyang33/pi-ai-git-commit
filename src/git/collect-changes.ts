@@ -381,6 +381,19 @@ function getChangedPaths(state: RepositoryState): string[] {
     : [...state.stagedFiles, ...state.worktreeFiles, ...state.untrackedFiles];
 }
 
+/** 解析当前目录所属 Git 仓库的规范根目录。 */
+export async function resolveGitRepositoryRoot(
+  git: GitClient,
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const result = await git.run(["rev-parse", "--show-toplevel"], {
+    cwd,
+    signal,
+  });
+  return result.stdout.trim();
+}
+
 /** 收集来源解析和指纹计算共同依赖的轻量仓库状态。 */
 async function collectRepositoryState(
   git: GitClient,
@@ -388,11 +401,7 @@ async function collectRepositoryState(
   requestedSource: ChangeSource,
   signal?: AbortSignal,
 ): Promise<RepositoryState> {
-  const rootResult = await git.run(["rev-parse", "--show-toplevel"], {
-    cwd,
-    signal,
-  });
-  const root = rootResult.stdout.trim();
+  const root = await resolveGitRepositoryRoot(git, cwd, signal);
 
   const conflicts = parseNulList(
     (
