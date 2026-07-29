@@ -139,7 +139,156 @@ function sanitizeFileDiff(entry: RawFileDiff): TruncatedText {
   };
 }
 
+/** 解码 Git 在 diff 头中使用的双引号 C 风格路径。 */
+function decodeGitQuotedPath(value: string): string {
+  const withoutSeparator = value.endsWith("\t") ? value.slice(0, -1) : value;
+  if (!(withoutSeparator.startsWith('"') && withoutSeparator.endsWith('"'))) {
+    return withoutSeparator;
+  }
+
+  const input = withoutSeparator.slice(1, -1);
+  const bytes: number[] = [];
+  const escapes: Record<string, number> = {
+    a: 7,
+    b: 8,
+    t: 9,
+    n: 10,
+    v: 11,
+    f: 12,
+    r: 13,
+    '"': 34,
+    "\\": 92,
+  };
+
+  for (let index = 0; index < input.length;) {
+    const character = input[index] as string;
+    if (character !== "\\") {
+      const codePoint = input.codePointAt(index) as number;
+      const literal = String.fromCodePoint(codePoint);
+      bytes.push(...Buffer.from(literal));
+      index += literal.length;
+      continue;
+    }
+
+    const escaped = input[index + 1];
+    if (escaped === undefined) {
+      bytes.push(92);
+      break;
+    }
+    if (/[0-7]/.test(escaped)) {
+      let octal = escaped;
+      let cursor = index + 2;
+      while (cursor < input.length && octal.length < 3 && /[0-7]/.test(input[cursor] as string)) {
+        octal += input[cursor] as string;
+        cursor += 1;
+      }
+      bytes.push(Number.parseInt(octal, 8));
+      index = cursor;
+      continue;
+    }
+
+    bytes.push(escapes[escaped] ?? escaped.charCodeAt(0));
+    index += 2;
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
+/** 规范化 diff 元数据路径，并移除 a/ 或 b/ 前缀。 */
+function normalizeDiffPath(value: string): string | undefined {
+  const decoded = decodeGitQuotedPath(value);
+  if (decoded === "/dev/null") {
+    return undefined;
+  }
+  return decoded.startsWith("a/") || decoded.startsWith("b/")
+    ? decoded.slice(2)
+    : decoded;
+}
+
+/** 从带引号的 diff --git 头中读取目标路径。 */
+function parseQuotedHeaderDestination(payload: string): string | undefined {
+  const tokens: string[] = [];
+  let index = 0;
+  while (index < payload.length && tokens.length < 2) {
+    while (payload[index] === " ") {
+      index += 1;
+    }
+    if (payload[index] !== '"') {
+      return undefined;
+    }
+    const start = index;
+    index += 1;
+    let escaped = false;
+    while (index < payload.length) {
+      const character = payload[index] as string;
+      if (!escaped && character === '"') {
+        index += 1;
+        break;
+      }
+      escaped = !escaped && character === "\\";
+      if (character !== "\\") {
+        escaped = false;
+      }
+      index += 1;
+    }
+    tokens.push(decodeGitQuotedPath(payload.slice(start, index)));
+  }
+  return tokens[1] ? normalizeDiffPath(tokens[1]) : undefined;
+}
+
+/** 从单个 diff chunk 的元数据中解析目标路径。 */
+function parseDiffChunkPath(chunk: string, files: string[]): string | undefined {
+  const lines = chunk.split("\n");
+  for (const prefix of ["rename to ", "copy to "]) {
+    const line = lines.find((candidate) => candidate.startsWith(prefix));
+    if (line) {
+      return normalizeDiffPath(line.slice(prefix.length));
+    }
+  }
+
+  const destination = lines.find((line) => line.startsWith("+++ "));
+  if (destination) {
+    const parsed = normalizeDiffPath(destination.slice(4));
+    if (parsed) {
+      return parsed;
+    }
+  }
+  const source = lines.find((line) => line.startsWith("--- "));
+  if (source) {
+    const parsed = normalizeDiffPath(source.slice(4));
+    if (parsed) {
+      return parsed;
+    }
+  }
+
+  const header = lines[0] ?? "";
+  const prefix = "diff --git ";
+  if (!header.startsWith(prefix)) {
+    return undefined;
+  }
+  const payload = header.slice(prefix.length);
+  if (payload.startsWith('"')) {
+    return parseQuotedHeaderDestination(payload);
+  }
+
+  const knownDestination = [...files]
+    .sort((left, right) => right.length - left.length)
+    .find((path) => header.endsWith(` b/${path}`));
+  if (knownDestination) {
+    return knownDestination;
+  }
+
+  for (let index = payload.indexOf(" b/"); index >= 0; index = payload.indexOf(" b/", index + 1)) {
+    const left = payload.slice(2, index);
+    const right = payload.slice(index + 3);
+    if (left === right) {
+      return right;
+    }
+  }
+  return undefined;
+}
+
 /** 将组合 Git diff 按文件边界拆分，并与安全解析的路径列表关联。 */
+/** 将组合 Git diff 按文件边界拆分，并优先从每个 chunk 自身解析路径。 */
 export function splitTrackedDiff(
   source: string,
   files: string[],
@@ -154,15 +303,26 @@ export function splitTrackedDiff(
   const chunks = starts.map((start, index) =>
     diff.slice(start, starts[index + 1] ?? diff.length).trim(),
   );
-  const count = Math.max(files.length, chunks.length);
+  const unusedFiles = new Set(files);
+  const entries = chunks.map((chunk, index) => {
+    const parsedPath = parseDiffChunkPath(chunk, files);
+    const fallbackPath = unusedFiles.values().next().value as string | undefined;
+    const path = parsedPath ?? fallbackPath ?? `未识别文件-${index + 1}`;
+    unusedFiles.delete(path);
+    return { source, path, diff: chunk };
+  });
 
-  return Array.from({ length: count }, (_, index) => ({
-    source,
-    path: files[index] ?? `未识别文件-${index + 1}`,
-    diff:
-      chunks[index] ??
-      "（无文本差异，可能仅包含重命名、文件模式或其他元数据变化）",
-  }));
+  for (const path of files) {
+    if (!unusedFiles.has(path)) {
+      continue;
+    }
+    entries.push({
+      source,
+      path,
+      diff: "（无文本差异，可能仅包含重命名、文件模式或其他元数据变化）",
+    });
+  }
+  return entries;
 }
 
 /** 将结构化 Git 摘要区块格式化为模型可读文本。 */

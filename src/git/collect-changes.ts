@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, readlink } from "node:fs/promises";
+import { lstat, open, readlink } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 
 import type {
@@ -8,6 +8,7 @@ import type {
   GitChangeContext,
   ResolvedChangeSource,
 } from "../types.ts";
+import { mapWithConcurrency } from "../utils/map-concurrency.ts";
 import {
   buildPromptChangeContent,
   splitTrackedDiff,
@@ -21,6 +22,42 @@ interface UntrackedDiffResult {
   entries: RawFileDiff[];
   truncated: boolean;
 }
+
+interface UntrackedFileDiffResult {
+  entry: RawFileDiff;
+  truncated: boolean;
+}
+
+interface FileExcerpt {
+  content: Buffer;
+  truncated: boolean;
+}
+
+interface RepositoryState {
+  root: string;
+  requestedSource: ChangeSource;
+  resolvedSource: ResolvedChangeSource;
+  stagedFiles: string[];
+  worktreeFiles: string[];
+  untrackedFiles: string[];
+  statusPorcelain: string;
+}
+
+export interface RepositoryFingerprintSnapshot {
+  resolvedSource: ResolvedChangeSource;
+  fingerprint: string;
+}
+
+const FILE_IO_CONCURRENCY = 6;
+const MIN_UNTRACKED_FILE_CHARS = 256;
+/** 固定被解析 diff 的输出格式，避免 color、noprefix、mnemonicPrefix 等用户配置破坏解析。 */
+const PARSED_DIFF_ARGS = [
+  "--no-color",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
+] as const;
 
 /** 将 NUL 分隔的 Git 输出解析为路径数组。 */
 function parseNulList(output: string): string[] {
@@ -36,6 +73,20 @@ function isMissingFileError(error: unknown): boolean {
   );
 }
 
+/** 将仓库相对路径解析为仓库内的绝对路径。 */
+function resolveRepositoryPath(root: string, path: string): string | undefined {
+  const absolutePath = resolve(root, path);
+  const relativePath = relative(root, absolutePath);
+  if (
+    relativePath === ".." ||
+    relativePath.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) ||
+    isAbsolute(relativePath)
+  ) {
+    return undefined;
+  }
+  return absolutePath;
+}
+
 /** 对普通文件做流式 SHA-256，避免把大文件完整读入内存。 */
 async function hashFile(path: string): Promise<string> {
   const hash = createHash("sha256");
@@ -48,13 +99,8 @@ async function hashFile(path: string): Promise<string> {
 
 /** 为一个仓库相对路径创建可重复的内容快照。 */
 async function snapshotPath(root: string, path: string): Promise<string> {
-  const absolutePath = resolve(root, path);
-  const relativePath = relative(root, absolutePath);
-  if (
-    relativePath === ".." ||
-    relativePath.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) ||
-    isAbsolute(relativePath)
-  ) {
+  const absolutePath = resolveRepositoryPath(root, path);
+  if (!absolutePath) {
     return `${JSON.stringify(path)}:outside-repository`;
   }
 
@@ -115,49 +161,168 @@ async function getBranch(
   return detached.code === 0 ? `HEAD:${detached.stdout.trim()}` : "未创建提交";
 }
 
-/** 收集所有未跟踪文件的伪 diff，并单独限制每个文件的原始体积。 */
+/** 在固定字节预算内读取文件首尾，避免把大文件完整载入内存。 */
+async function readFileExcerpt(
+  path: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<FileExcerpt> {
+  signal?.throwIfAborted();
+  const handle = await open(path, "r");
+  try {
+    const stat = await handle.stat();
+    const budget = Math.max(1, Math.floor(maxBytes));
+    if (stat.size <= budget) {
+      const content = Buffer.alloc(stat.size);
+      const { bytesRead } = await handle.read(content, 0, content.length, 0);
+      signal?.throwIfAborted();
+      return { content: content.subarray(0, bytesRead), truncated: false };
+    }
+
+    const headSize = Math.ceil(budget / 2);
+    const tailSize = Math.floor(budget / 2);
+    const head = Buffer.alloc(headSize);
+    const tail = Buffer.alloc(tailSize);
+    const [headRead, tailRead] = await Promise.all([
+      handle.read(head, 0, head.length, 0),
+      handle.read(tail, 0, tail.length, Math.max(0, stat.size - tail.length)),
+    ]);
+    signal?.throwIfAborted();
+    return {
+      content: Buffer.concat([
+        head.subarray(0, headRead.bytesRead),
+        Buffer.from("\n[UNTRACKED_FILE_MIDDLE_OMITTED]\n"),
+        tail.subarray(0, tailRead.bytesRead),
+      ]),
+      truncated: true,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** 为一个未跟踪路径构建跨平台、受预算约束的文本证据。 */
+async function createUntrackedFileDiff(
+  root: string,
+  path: string,
+  maxChars: number,
+  signal?: AbortSignal,
+): Promise<UntrackedFileDiffResult> {
+  signal?.throwIfAborted();
+  const absolutePath = resolveRepositoryPath(root, path);
+  if (!absolutePath) {
+    return {
+      entry: {
+        source: "未跟踪文件",
+        path,
+        diff: "[未跟踪路径位于仓库之外，内容未读取]",
+      },
+      truncated: true,
+    };
+  }
+
+  try {
+    const stat = await lstat(absolutePath);
+    if (stat.isSymbolicLink()) {
+      const target = await readlink(absolutePath);
+      return {
+        entry: {
+          source: "未跟踪文件",
+          path,
+          diff: `new symbolic link\n+${target}`,
+        },
+        truncated: false,
+      };
+    }
+    if (!stat.isFile()) {
+      return {
+        entry: {
+          source: "未跟踪文件",
+          path,
+          diff: `[未跟踪路径不是普通文件；mode=${stat.mode}]`,
+        },
+        truncated: true,
+      };
+    }
+
+    const excerpt = await readFileExcerpt(absolutePath, maxChars, signal);
+    if (excerpt.content.includes(0)) {
+      return {
+        entry: {
+          source: "未跟踪文件",
+          path,
+          diff: `Binary files (empty) and ${JSON.stringify(path)} differ`,
+        },
+        truncated: excerpt.truncated,
+      };
+    }
+
+    const additions = excerpt.content
+      .toString("utf8")
+      .replaceAll("\r\n", "\n")
+      .split("\n")
+      .map((line) => `+${line}`)
+      .join("\n");
+    const rawDiff = [
+      "new untracked file",
+      `path: ${JSON.stringify(path)}`,
+      additions || "+",
+    ].join("\n");
+    const limited = truncateTextToBudget(
+      rawDiff,
+      maxChars,
+      "\n[该未跟踪文件的中间内容已省略]\n",
+    );
+    return {
+      entry: {
+        source: "未跟踪文件",
+        path,
+        diff: limited.text,
+      },
+      truncated: excerpt.truncated || limited.truncated,
+    };
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      return {
+        entry: {
+          source: "未跟踪文件",
+          path,
+          diff: "[未跟踪文件在采集期间消失]",
+        },
+        truncated: true,
+      };
+    }
+    throw error;
+  }
+}
+
+/** 并发收集未跟踪文件证据，并按文件数收紧原始读取预算。 */
 async function collectUntrackedDiffs(
-  git: GitClient,
   root: string,
   files: string[],
   maxChars: number,
   signal?: AbortSignal,
 ): Promise<UntrackedDiffResult> {
-  const entries: RawFileDiff[] = [];
-  let truncated = false;
-
-  for (const path of files) {
-    const result = await git.run(
-      [
-        "diff",
-        "--no-index",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--",
-        "/dev/null",
+  const perFileMaxChars = Math.max(
+    MIN_UNTRACKED_FILE_CHARS,
+    Math.floor(maxChars / Math.max(1, files.length)),
+  );
+  const results = await mapWithConcurrency(
+    files,
+    FILE_IO_CONCURRENCY,
+    (path) =>
+      createUntrackedFileDiff(
+        root,
         path,
-      ],
-      {
-        cwd: root,
+        perFileMaxChars,
         signal,
-        acceptedExitCodes: [0, 1],
-        timeout: 30_000,
-      },
-    );
-    const limited = truncateTextToBudget(
-      result.stdout.trim() || "（无可展示的文本差异）",
-      maxChars,
-      "\n[该未跟踪文件的中间内容已省略]\n",
-    );
-    truncated ||= limited.truncated;
-    entries.push({
-      source: "未跟踪文件",
-      path,
-      diff: limited.text,
-    });
-  }
+      ),
+  );
 
-  return { entries, truncated };
+  return {
+    entries: results.map((result) => result.entry),
+    truncated: results.some((result) => result.truncated),
+  };
 }
 
 /** 收集一个 tracked 变更来源的文件状态、统计和特殊操作摘要。 */
@@ -171,11 +336,11 @@ async function collectTrackedSummary(
   const baseArgs = cached ? ["diff", "--cached"] : ["diff"];
   const [nameStatus, statSummary] = await Promise.all([
     git.run(
-      [...baseArgs, "--name-status", "--no-ext-diff", "--no-textconv", "--"],
+      [...baseArgs, "--name-status", "--no-color", "--no-ext-diff", "--no-textconv", "--"],
       { cwd: root, signal, timeout: 30_000 },
     ),
     git.run(
-      [...baseArgs, "--stat", "--summary", "--no-ext-diff", "--no-textconv", "--"],
+      [...baseArgs, "--stat", "--summary", "--no-color", "--no-ext-diff", "--no-textconv", "--"],
       { cwd: root, signal, timeout: 30_000 },
     ),
   ]);
@@ -207,45 +372,20 @@ function resolveChangeSource(
   return requestedSource;
 }
 
-/** 创建能检测生成期间仓库变化的快照指纹。 */
-async function createFingerprint(
-  git: GitClient,
-  root: string,
-  resolvedSource: ResolvedChangeSource,
-  changedPaths: string[],
-  statusPorcelain: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  const hash = createHash("sha256");
-  hash.update(resolvedSource);
-  hash.update("\0");
-  hash.update(await getHead(git, root, signal));
-  hash.update("\0");
-
-  if (resolvedSource === "staged") {
-    const indexTree = await git.run(["write-tree"], { cwd: root, signal });
-    hash.update(indexTree.stdout.trim());
-    return hash.digest("hex");
-  }
-
-  hash.update(statusPorcelain);
-  for (const path of [...new Set(changedPaths)].sort((left, right) => left.localeCompare(right))) {
-    hash.update("\0");
-    hash.update(await snapshotPath(root, path));
-  }
-  return hash.digest("hex");
+/** 返回参与当前来源指纹计算的去重路径。 */
+function getChangedPaths(state: RepositoryState): string[] {
+  return state.resolvedSource === "staged"
+    ? state.stagedFiles
+    : [...state.stagedFiles, ...state.worktreeFiles, ...state.untrackedFiles];
 }
 
-/**
- * 收集指定来源的 Git 变化、提示词差异以及提交前一致性指纹。
- */
-export async function collectGitChanges(
+/** 收集来源解析和指纹计算共同依赖的轻量仓库状态。 */
+async function collectRepositoryState(
   git: GitClient,
   cwd: string,
   requestedSource: ChangeSource,
-  maxDiffChars: number,
   signal?: AbortSignal,
-): Promise<GitChangeContext> {
+): Promise<RepositoryState> {
   const rootResult = await git.run(["rev-parse", "--show-toplevel"], {
     cwd,
     signal,
@@ -261,10 +401,12 @@ export async function collectGitChanges(
     ).stdout,
   );
   if (conflicts.length > 0) {
-    throw new Error(`The repository has unresolved conflicts: ${conflicts.map((path) => JSON.stringify(path)).join(", ")}.`);
+    throw new Error(
+      `The repository has unresolved conflicts: ${conflicts.map((path) => JSON.stringify(path)).join(", ")}.`,
+    );
   }
 
-  const [stagedResult, worktreeResult, untrackedResult, statusResult, branch] =
+  const [stagedResult, worktreeResult, untrackedResult, statusResult] =
     await Promise.all([
       git.run(["diff", "--cached", "--name-only", "-z", "--"], {
         cwd: root,
@@ -282,16 +424,20 @@ export async function collectGitChanges(
         cwd: root,
         signal,
       }),
-      getBranch(git, root, signal),
     ]);
 
   const stagedFiles = parseNulList(stagedResult.stdout);
   const worktreeFiles = parseNulList(worktreeResult.stdout);
   const untrackedFiles = parseNulList(untrackedResult.stdout);
-  const resolvedSource = resolveChangeSource(requestedSource, stagedFiles.length > 0);
+  const resolvedSource = resolveChangeSource(
+    requestedSource,
+    stagedFiles.length > 0,
+  );
 
   if (resolvedSource === "staged" && stagedFiles.length === 0) {
-    throw new Error("The staging area has no changes to commit. Run git add first, or set changeSource to auto/all.");
+    throw new Error(
+      "The staging area has no changes to commit. Run git add first, or set changeSource to auto/all.",
+    );
   }
   if (
     resolvedSource === "all" &&
@@ -302,35 +448,134 @@ export async function collectGitChanges(
     throw new Error("The current Git repository has no changes to commit.");
   }
 
+  return {
+    root,
+    requestedSource,
+    resolvedSource,
+    stagedFiles,
+    worktreeFiles,
+    untrackedFiles,
+    statusPorcelain: statusResult.stdout,
+  };
+}
+
+/** 创建能检测生成期间仓库变化的快照指纹。 */
+async function createFingerprint(
+  git: GitClient,
+  state: RepositoryState,
+  signal?: AbortSignal,
+): Promise<string> {
+  const hash = createHash("sha256");
+  hash.update(state.resolvedSource);
+  hash.update("\0");
+
+  if (state.resolvedSource === "staged") {
+    const [head, indexTree] = await Promise.all([
+      getHead(git, state.root, signal),
+      git.run(["write-tree"], { cwd: state.root, signal }),
+    ]);
+    hash.update(head);
+    hash.update("\0");
+    hash.update(indexTree.stdout.trim());
+    return hash.digest("hex");
+  }
+
+  const paths = [...new Set(getChangedPaths(state))].sort((left, right) =>
+    left.localeCompare(right),
+  );
+  const [head, snapshots] = await Promise.all([
+    getHead(git, state.root, signal),
+    mapWithConcurrency(paths, FILE_IO_CONCURRENCY, (path) =>
+      snapshotPath(state.root, path),
+    ),
+  ]);
+  hash.update(head);
+  hash.update("\0");
+  hash.update(state.statusPorcelain);
+  for (const snapshot of snapshots) {
+    hash.update("\0");
+    hash.update(snapshot);
+  }
+  return hash.digest("hex");
+}
+
+/** 只收集提交前一致性检查需要的来源和仓库指纹。 */
+export async function collectRepositoryFingerprint(
+  git: GitClient,
+  cwd: string,
+  requestedSource: ChangeSource,
+  signal?: AbortSignal,
+): Promise<RepositoryFingerprintSnapshot> {
+  const state = await collectRepositoryState(
+    git,
+    cwd,
+    requestedSource,
+    signal,
+  );
+  return {
+    resolvedSource: state.resolvedSource,
+    fingerprint: await createFingerprint(git, state, signal),
+  };
+}
+
+/** 收集指定来源的 Git 变化、提示词差异以及提交前一致性指纹。 */
+export async function collectGitChanges(
+  git: GitClient,
+  cwd: string,
+  requestedSource: ChangeSource,
+  maxDiffChars: number,
+  signal?: AbortSignal,
+): Promise<GitChangeContext> {
+  const state = await collectRepositoryState(
+    git,
+    cwd,
+    requestedSource,
+    signal,
+  );
+  const branchPromise = getBranch(git, state.root, signal);
+  // 立即标记拒绝已被处理，避免后续步骤先抛错时产生未处理的 Promise 拒绝。
+  void branchPromise.catch(() => {});
+  // 先固化指纹再收集 diff，此后的任何仓库改动都会在提交前复查中暴露。
+  const fingerprint = await createFingerprint(git, state, signal);
   const summarySections: ChangeSummarySection[] = [];
   const fileDiffs: RawFileDiff[] = [];
   let sourceWasTruncated = false;
 
-  if (stagedFiles.length > 0) {
+  if (state.stagedFiles.length > 0) {
     const [stagedDiff, stagedSummary] = await Promise.all([
       git.run(
-        ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--"],
-        { cwd: root, signal, timeout: 30_000 },
+        ["diff", "--cached", ...PARSED_DIFF_ARGS, "--"],
+        { cwd: state.root, signal, timeout: 30_000 },
       ),
-      collectTrackedSummary(git, root, "暂存区变更摘要", true, signal),
+      collectTrackedSummary(
+        git,
+        state.root,
+        "暂存区变更摘要",
+        true,
+        signal,
+      ),
     ]);
     summarySections.push(stagedSummary);
     fileDiffs.push(
-      ...splitTrackedDiff("暂存区变更", stagedFiles, stagedDiff.stdout),
+      ...splitTrackedDiff(
+        "暂存区变更",
+        state.stagedFiles,
+        stagedDiff.stdout,
+      ),
     );
   }
 
-  if (resolvedSource === "all") {
-    if (worktreeFiles.length > 0) {
+  if (state.resolvedSource === "all") {
+    if (state.worktreeFiles.length > 0) {
       const [worktreeDiff, worktreeSummary] = await Promise.all([
-        git.run(["diff", "--no-ext-diff", "--no-textconv", "--"], {
-          cwd: root,
+        git.run(["diff", ...PARSED_DIFF_ARGS, "--"], {
+          cwd: state.root,
           signal,
           timeout: 30_000,
         }),
         collectTrackedSummary(
           git,
-          root,
+          state.root,
           "工作区未暂存变更摘要",
           false,
           signal,
@@ -340,18 +585,17 @@ export async function collectGitChanges(
       fileDiffs.push(
         ...splitTrackedDiff(
           "工作区未暂存变更",
-          worktreeFiles,
+          state.worktreeFiles,
           worktreeDiff.stdout,
         ),
       );
     }
 
-    if (untrackedFiles.length > 0) {
-      summarySections.push(createUntrackedSummary(untrackedFiles));
+    if (state.untrackedFiles.length > 0) {
+      summarySections.push(createUntrackedSummary(state.untrackedFiles));
       const untrackedDiffs = await collectUntrackedDiffs(
-        git,
-        root,
-        untrackedFiles,
+        state.root,
+        state.untrackedFiles,
         maxDiffChars,
         signal,
       );
@@ -365,27 +609,15 @@ export async function collectGitChanges(
     fileDiffs,
     maxDiffChars,
   );
-  const changedPaths =
-    resolvedSource === "staged"
-      ? stagedFiles
-      : [...stagedFiles, ...worktreeFiles, ...untrackedFiles];
-  const fingerprint = await createFingerprint(
-    git,
-    root,
-    resolvedSource,
-    changedPaths,
-    statusResult.stdout,
-    signal,
-  );
 
   return {
-    root,
-    branch,
-    requestedSource,
-    resolvedSource,
-    stagedFiles,
-    worktreeFiles,
-    untrackedFiles,
+    root: state.root,
+    branch: await branchPromise,
+    requestedSource: state.requestedSource,
+    resolvedSource: state.resolvedSource,
+    stagedFiles: state.stagedFiles,
+    worktreeFiles: state.worktreeFiles,
+    untrackedFiles: state.untrackedFiles,
     promptSummary: promptContent.summary,
     promptDiff: promptContent.diff,
     diffTruncated: sourceWasTruncated || promptContent.truncated,

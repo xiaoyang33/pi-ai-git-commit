@@ -1,23 +1,20 @@
 import type {
-  CommitConfig,
   GitChangeContext,
   GitCommitResult,
 } from "../types.ts";
-import { collectGitChanges } from "./collect-changes.ts";
+import { collectRepositoryFingerprint } from "./collect-changes.ts";
 import { GitClient } from "./git-client.ts";
 
-/** 提交前重新采集仓库，并确认生成依据没有发生变化。 */
+/** 提交前只重新计算轻量指纹，并确认生成依据没有发生变化。 */
 async function assertRepositoryUnchanged(
   git: GitClient,
   original: GitChangeContext,
-  config: CommitConfig,
   signal?: AbortSignal,
 ): Promise<void> {
-  const latest = await collectGitChanges(
+  const latest = await collectRepositoryFingerprint(
     git,
     original.root,
     original.requestedSource,
-    config.maxDiffChars,
     signal,
   );
   if (
@@ -62,12 +59,11 @@ function validateCommitMessage(message: string): string {
 export async function createGitCommit(
   git: GitClient,
   original: GitChangeContext,
-  config: CommitConfig,
   message: string,
   signal?: AbortSignal,
 ): Promise<GitCommitResult> {
   const normalizedMessage = validateCommitMessage(message);
-  await assertRepositoryUnchanged(git, original, config, signal);
+  await assertRepositoryUnchanged(git, original, signal);
 
   let stagedByExtension = false;
   if (original.resolvedSource === "all") {

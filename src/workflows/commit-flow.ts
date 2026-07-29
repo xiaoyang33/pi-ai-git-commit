@@ -72,7 +72,6 @@ export async function runCommitFlow(
       const result = await createGitCommit(
         git,
         context,
-        config,
         generated.message,
       );
       ctx.ui.notify(
