@@ -41,7 +41,8 @@ const LOCKFILE_NAMES = new Set([
   "uv.lock",
   "yarn.lock",
 ]);
-const COMPRESSED_OR_BINARY_EXTENSIONS = /\.(?:7z|avi|bmp|br|bz2|class|dll|dmg|eot|exe|flac|gif|gz|ico|jar|jpe?g|mov|mp3|mp4|o|otf|pdf|png|so|tar|tgz|ttf|wav|webm|webp|woff2?|xz|zip)$/i;
+const COMPRESSED_OR_BINARY_EXTENSIONS =
+  /\.(?:7z|avi|bmp|br|bz2|class|dll|dmg|eot|exe|flac|gif|gz|ico|jar|jpe?g|mov|mp3|mp4|o|otf|pdf|png|so|tar|tgz|ttf|wav|webm|webp|woff2?|xz|zip)$/i;
 const MINIFIED_OR_MAP_FILE = /(?:\.min\.(?:css|js)|\.map)$/i;
 
 /** 使用 JSON 字符串形式安全展示不可信文件路径。 */
@@ -53,7 +54,7 @@ function formatPath(path: string): string {
 export function truncateTextToBudget(
   text: string,
   maxChars: number,
-  notice = "\n[中间内容已由 pi-ai-commit 截断]\n",
+  notice = "\n[Content truncated in the middle by pi-ai-git-commit]\n",
 ): TruncatedText {
   if (text.length <= maxChars) {
     return { text, truncated: false };
@@ -83,10 +84,7 @@ function isLockfile(path: string): boolean {
 
 /** 判断文件路径是否通常只包含高噪声压缩或映射内容。 */
 function isCompressedOrBinaryPath(path: string): boolean {
-  return (
-    MINIFIED_OR_MAP_FILE.test(path) ||
-    COMPRESSED_OR_BINARY_EXTENSIONS.test(path)
-  );
+  return MINIFIED_OR_MAP_FILE.test(path) || COMPRESSED_OR_BINARY_EXTENSIONS.test(path);
 }
 
 /** 判断 Git diff 是否表示二进制补丁。 */
@@ -107,7 +105,7 @@ function sanitizeDiffLine(line: string): { text: string; filtered: boolean } {
   }
 
   return {
-    text: `${withoutBase64.slice(0, 2_000)}...[超长行剩余内容已省略]`,
+    text: `${withoutBase64.slice(0, 2_000)}...[remaining oversized line omitted]`,
     filtered: true,
   };
 }
@@ -116,13 +114,13 @@ function sanitizeDiffLine(line: string): { text: string; filtered: boolean } {
 function sanitizeFileDiff(entry: RawFileDiff): TruncatedText {
   if (isLockfile(entry.path)) {
     return {
-      text: "[锁文件详细 diff 已省略；文件状态和规模保留在结构化摘要中，请结合依赖清单文件判断变更意图。]",
+      text: "[Detailed lockfile diff omitted; file status and size remain in the structured summary. Determine dependency intent only from visible manifest evidence.]",
       truncated: true,
     };
   }
   if (isCompressedOrBinaryPath(entry.path) || isBinaryDiff(entry.diff)) {
     return {
-      text: "[二进制、压缩或映射文件的详细内容已省略；文件状态和规模保留在结构化摘要中。]",
+      text: "[Detailed binary, compressed, or source map content omitted; file status and size remain in the structured summary.]",
       truncated: true,
     };
   }
@@ -134,7 +132,7 @@ function sanitizeFileDiff(entry: RawFileDiff): TruncatedText {
     return sanitized.text;
   });
   return {
-    text: lines.join("\n").trim() || "（无可展示的文本差异）",
+    text: lines.join("\n").trim() || "(No displayable text diff)",
     truncated: filtered,
   };
 }
@@ -199,9 +197,7 @@ function normalizeDiffPath(value: string): string | undefined {
   if (decoded === "/dev/null") {
     return undefined;
   }
-  return decoded.startsWith("a/") || decoded.startsWith("b/")
-    ? decoded.slice(2)
-    : decoded;
+  return decoded.startsWith("a/") || decoded.startsWith("b/") ? decoded.slice(2) : decoded;
 }
 
 /** 从带引号的 diff --git 头中读取目标路径。 */
@@ -287,13 +283,8 @@ function parseDiffChunkPath(chunk: string, files: string[]): string | undefined 
   return undefined;
 }
 
-/** 将组合 Git diff 按文件边界拆分，并与安全解析的路径列表关联。 */
 /** 将组合 Git diff 按文件边界拆分，并优先从每个 chunk 自身解析路径。 */
-export function splitTrackedDiff(
-  source: string,
-  files: string[],
-  diff: string,
-): RawFileDiff[] {
+export function splitTrackedDiff(source: string, files: string[], diff: string): RawFileDiff[] {
   const starts: number[] = [];
   const boundary = /^diff --git /gm;
   for (let match = boundary.exec(diff); match; match = boundary.exec(diff)) {
@@ -307,7 +298,7 @@ export function splitTrackedDiff(
   const entries = chunks.map((chunk, index) => {
     const parsedPath = parseDiffChunkPath(chunk, files);
     const fallbackPath = unusedFiles.values().next().value as string | undefined;
-    const path = parsedPath ?? fallbackPath ?? `未识别文件-${index + 1}`;
+    const path = parsedPath ?? fallbackPath ?? `unidentified-file-${index + 1}`;
     unusedFiles.delete(path);
     return { source, path, diff: chunk };
   });
@@ -319,7 +310,7 @@ export function splitTrackedDiff(
     entries.push({
       source,
       path,
-      diff: "（无文本差异，可能仅包含重命名、文件模式或其他元数据变化）",
+      diff: "(No text diff is available; the change may contain only rename, file mode, or other metadata.)",
     });
   }
   return entries;
@@ -329,10 +320,10 @@ export function splitTrackedDiff(
 function formatSummarySection(section: ChangeSummarySection): string {
   return [
     `===== ${section.title} =====`,
-    "文件状态：",
-    section.nameStatus.trim() || "（无）",
-    "变更规模与特殊操作：",
-    section.statSummary.trim() || "（无额外统计）",
+    "File status:",
+    section.nameStatus.trim() || "(none)",
+    "Change size and special operations:",
+    section.statSummary.trim() || "(no additional statistics)",
   ].join("\n");
 }
 
@@ -378,13 +369,13 @@ function allocateFairBudgets(lengths: number[], totalBudget: number): number[] {
 }
 
 /** 在总预算内为每个文件保留公平的详情份额，避免尾部文件整体消失。 */
-function buildBudgetedFileDiffs(
-  entries: RawFileDiff[],
-  maxChars: number,
-): TruncatedText {
+function buildBudgetedFileDiffs(entries: RawFileDiff[], maxChars: number): TruncatedText {
   if (entries.length === 0 || maxChars <= 0) {
     return {
-      text: entries.length === 0 ? "（无文件详情）" : "（文件详情预算不足，请以结构化摘要为准）",
+      text:
+        entries.length === 0
+          ? "(No file details)"
+          : "(File detail budget is unavailable; use the structured summary.)",
       truncated: entries.length > 0,
     };
   }
@@ -393,15 +384,15 @@ function buildBudgetedFileDiffs(
   const sections = entries.map((entry) => {
     const sanitized = sanitizeFileDiff(entry);
     filtered ||= sanitized.truncated;
-    return [
-      `===== ${entry.source} · ${formatPath(entry.path)} =====`,
-      sanitized.text,
-    ].join("\n");
+    return [`===== ${entry.source} · ${formatPath(entry.path)} =====`, sanitized.text].join("\n");
   });
   const separatorLength = Math.max(0, sections.length - 1) * 2;
   if (separatorLength >= maxChars) {
     return {
-      text: "（文件数量过多，详情预算不足；所有文件仍保留在结构化摘要中。）".slice(0, maxChars),
+      text: "(Too many files for the detail budget; every file remains listed in the structured summary.)".slice(
+        0,
+        maxChars,
+      ),
       truncated: true,
     };
   }
@@ -415,7 +406,7 @@ function buildBudgetedFileDiffs(
     const limited = truncateTextToBudget(
       section,
       budgets[index] ?? 0,
-      "\n[该文件中间 diff 已省略]\n",
+      "\n[Middle of this file's diff omitted]\n",
     );
     filtered ||= limited.truncated;
     return limited.text;
@@ -440,9 +431,9 @@ export function buildPromptChangeContent(
     maxChars,
   );
   const summary = truncateTextToBudget(
-    rawSummary || "（无结构化摘要）",
+    rawSummary || "(No structured summary)",
     targetSummaryBudget,
-    "\n[结构化摘要中间部分已省略，首尾文件仍保留]\n",
+    "\n[Middle of structured summary omitted; leading and trailing file entries are preserved]\n",
   );
   const detailBudget = Math.max(0, maxChars - summary.text.length);
   const details = buildBudgetedFileDiffs(fileDiffs, detailBudget);

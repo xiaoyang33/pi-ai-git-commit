@@ -8,11 +8,8 @@ export async function mapWithConcurrency<T, R>(
     return [];
   }
 
-  const workerCount = Math.max(
-    1,
-    Math.min(items.length, Math.floor(concurrency) || 1),
-  );
-  const results = new Array<R>(items.length);
+  const workerCount = Math.max(1, Math.min(items.length, Math.floor(concurrency) || 1));
+  const results = Array.from<R>({ length: items.length });
   let nextIndex = 0;
   let failed = false;
 

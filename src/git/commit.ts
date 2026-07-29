@@ -1,7 +1,5 @@
-import type {
-  GitChangeContext,
-  GitCommitResult,
-} from "../types.ts";
+import type { GitChangeContext, GitCommitResult } from "../types.ts";
+
 import { collectRepositoryFingerprint } from "./collect-changes.ts";
 import { GitClient } from "./git-client.ts";
 

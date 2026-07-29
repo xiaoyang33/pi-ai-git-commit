@@ -15,15 +15,9 @@ const MAX_ERROR_DETAIL_LENGTH = 600;
 export function formatSafeErrorDetail(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   const redacted = raw
-    .replace(
-      /\bauthorization\s*[:=]\s*(?:bearer\s+)?[^\s,;]+/giu,
-      "Authorization: [REDACTED]",
-    )
+    .replace(/\bauthorization\s*[:=]\s*(?:bearer\s+)?[^\s,;]+/giu, "Authorization: [REDACTED]")
     .replace(/\bbearer\s+[^\s,;]+/giu, "Bearer [REDACTED]")
-    .replace(
-      /\b(api[-_ ]?key|access[-_ ]?token)\s*[:=]\s*[^\s,;]+/giu,
-      "$1: [REDACTED]",
-    )
+    .replace(/\b(api[-_ ]?key|access[-_ ]?token)\s*[:=]\s*[^\s,;]+/giu, "$1: [REDACTED]")
     .replace(/([?&](?:key|token|api_key)=)[^&\s]+/giu, "$1[REDACTED]");
 
   if (redacted.length <= MAX_ERROR_DETAIL_LENGTH) {
@@ -77,7 +71,7 @@ function extractTextContent(content: unknown): string {
 function normalizeCommitMessage(raw: string): string {
   let message = raw.replaceAll("\r\n", "\n").trim();
   const fenced = message.match(/^```(?:[\w-]+)?\s*\n([\s\S]*?)\n```$/);
-  if (fenced?.[1]) {
+  if (fenced?.[1] !== undefined) {
     message = fenced[1].trim();
   }
 
@@ -109,7 +103,7 @@ export function parseCommitCompletionResponse(
   }
   if (response.stopReason === "length") {
     throw new Error(
-      `Model ${context.modelLabel} reached the output limit of ${context.maxOutputTokens} tokens before completing a commit message (${responseSummary}). Increase maxOutputTokens in ai-commit.json, up to 4096, or use a model with a smaller reasoning budget.`,
+      `Model ${context.modelLabel} reached the output limit of ${context.maxOutputTokens} tokens before completing a commit message (${responseSummary}). Increase maxOutputTokens in ai-git-commit.json, up to 4096, or use a model with a smaller reasoning budget.`,
     );
   }
   if (response.stopReason === "toolUse") {
@@ -121,7 +115,7 @@ export function parseCommitCompletionResponse(
   const raw = extractTextContent(response.content);
   if (!raw) {
     throw new Error(
-      `Model ${context.modelLabel} returned no text content (${responseSummary}). If the response is thinking-only, increase maxOutputTokens in ai-commit.json; otherwise check provider/model compatibility.`,
+      `Model ${context.modelLabel} returned no text content (${responseSummary}). If the response is thinking-only, increase maxOutputTokens in ai-git-commit.json; otherwise check provider/model compatibility.`,
     );
   }
 

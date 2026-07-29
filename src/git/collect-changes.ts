@@ -1,13 +1,10 @@
+import type { ChangeSource, GitChangeContext, ResolvedChangeSource } from "../types.ts";
+
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, open, readlink } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 
-import type {
-  ChangeSource,
-  GitChangeContext,
-  ResolvedChangeSource,
-} from "../types.ts";
 import { mapWithConcurrency } from "../utils/map-concurrency.ts";
 import {
   buildPromptChangeContent,
@@ -67,9 +64,7 @@ function parseNulList(output: string): string[] {
 /** 判断错误是否为文件不存在。 */
 function isMissingFileError(error: unknown): boolean {
   return (
-    error instanceof Error &&
-    "code" in error &&
-    (error as NodeJS.ErrnoException).code === "ENOENT"
+    error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT"
   );
 }
 
@@ -125,11 +120,7 @@ async function snapshotPath(root: string, path: string): Promise<string> {
 }
 
 /** 获取当前 HEAD 标识；未创建首个提交时返回占位值。 */
-async function getHead(
-  git: GitClient,
-  root: string,
-  signal?: AbortSignal,
-): Promise<string> {
+async function getHead(git: GitClient, root: string, signal?: AbortSignal): Promise<string> {
   const result = await git.run(["rev-parse", "HEAD"], {
     cwd: root,
     signal,
@@ -139,11 +130,7 @@ async function getHead(
 }
 
 /** 获取适合展示的当前分支名称。 */
-async function getBranch(
-  git: GitClient,
-  root: string,
-  signal?: AbortSignal,
-): Promise<string> {
+async function getBranch(git: GitClient, root: string, signal?: AbortSignal): Promise<string> {
   const symbolic = await git.run(["symbolic-ref", "--short", "-q", "HEAD"], {
     cwd: root,
     signal,
@@ -158,7 +145,7 @@ async function getBranch(
     signal,
     acceptedExitCodes: [0, 128],
   });
-  return detached.code === 0 ? `HEAD:${detached.stdout.trim()}` : "未创建提交";
+  return detached.code === 0 ? `HEAD:${detached.stdout.trim()}` : "<unborn>";
 }
 
 /** 在固定字节预算内读取文件首尾，避免把大文件完整载入内存。 */
@@ -213,9 +200,9 @@ async function createUntrackedFileDiff(
   if (!absolutePath) {
     return {
       entry: {
-        source: "未跟踪文件",
+        source: "Untracked file",
         path,
-        diff: "[未跟踪路径位于仓库之外，内容未读取]",
+        diff: "[Untracked path is outside the repository; content was not read]",
       },
       truncated: true,
     };
@@ -227,7 +214,7 @@ async function createUntrackedFileDiff(
       const target = await readlink(absolutePath);
       return {
         entry: {
-          source: "未跟踪文件",
+          source: "Untracked file",
           path,
           diff: `new symbolic link\n+${target}`,
         },
@@ -237,9 +224,9 @@ async function createUntrackedFileDiff(
     if (!stat.isFile()) {
       return {
         entry: {
-          source: "未跟踪文件",
+          source: "Untracked file",
           path,
-          diff: `[未跟踪路径不是普通文件；mode=${stat.mode}]`,
+          diff: `[Untracked path is not a regular file; mode=${stat.mode}]`,
         },
         truncated: true,
       };
@@ -249,7 +236,7 @@ async function createUntrackedFileDiff(
     if (excerpt.content.includes(0)) {
       return {
         entry: {
-          source: "未跟踪文件",
+          source: "Untracked file",
           path,
           diff: `Binary files (empty) and ${JSON.stringify(path)} differ`,
         },
@@ -263,19 +250,17 @@ async function createUntrackedFileDiff(
       .split("\n")
       .map((line) => `+${line}`)
       .join("\n");
-    const rawDiff = [
-      "new untracked file",
-      `path: ${JSON.stringify(path)}`,
-      additions || "+",
-    ].join("\n");
+    const rawDiff = ["new untracked file", `path: ${JSON.stringify(path)}`, additions || "+"].join(
+      "\n",
+    );
     const limited = truncateTextToBudget(
       rawDiff,
       maxChars,
-      "\n[该未跟踪文件的中间内容已省略]\n",
+      "\n[Middle of this untracked file omitted]\n",
     );
     return {
       entry: {
-        source: "未跟踪文件",
+        source: "Untracked file",
         path,
         diff: limited.text,
       },
@@ -285,9 +270,9 @@ async function createUntrackedFileDiff(
     if (isMissingFileError(error)) {
       return {
         entry: {
-          source: "未跟踪文件",
+          source: "Untracked file",
           path,
-          diff: "[未跟踪文件在采集期间消失]",
+          diff: "[Untracked file disappeared during collection]",
         },
         truncated: true,
       };
@@ -307,16 +292,8 @@ async function collectUntrackedDiffs(
     MIN_UNTRACKED_FILE_CHARS,
     Math.floor(maxChars / Math.max(1, files.length)),
   );
-  const results = await mapWithConcurrency(
-    files,
-    FILE_IO_CONCURRENCY,
-    (path) =>
-      createUntrackedFileDiff(
-        root,
-        path,
-        perFileMaxChars,
-        signal,
-      ),
+  const results = await mapWithConcurrency(files, FILE_IO_CONCURRENCY, (path) =>
+    createUntrackedFileDiff(root, path, perFileMaxChars, signal),
   );
 
   return {
@@ -335,10 +312,11 @@ async function collectTrackedSummary(
 ): Promise<ChangeSummarySection> {
   const baseArgs = cached ? ["diff", "--cached"] : ["diff"];
   const [nameStatus, statSummary] = await Promise.all([
-    git.run(
-      [...baseArgs, "--name-status", "--no-color", "--no-ext-diff", "--no-textconv", "--"],
-      { cwd: root, signal, timeout: 30_000 },
-    ),
+    git.run([...baseArgs, "--name-status", "--no-color", "--no-ext-diff", "--no-textconv", "--"], {
+      cwd: root,
+      signal,
+      timeout: 30_000,
+    }),
     git.run(
       [...baseArgs, "--stat", "--summary", "--no-color", "--no-ext-diff", "--no-textconv", "--"],
       { cwd: root, signal, timeout: 30_000 },
@@ -355,9 +333,9 @@ async function collectTrackedSummary(
 /** 为未跟踪文件构建不依赖文件内容的完整状态摘要。 */
 function createUntrackedSummary(files: string[]): ChangeSummarySection {
   return {
-    title: "未跟踪文件摘要",
+    title: "Untracked files summary",
     nameStatus: files.map((path) => `A\t${JSON.stringify(path)}`).join("\n"),
-    statSummary: `共 ${files.length} 个未跟踪文件；详细内容按文件预算展示。`,
+    statSummary: `${files.length} untracked file(s); details are shown within per-file budgets.`,
   };
 }
 
@@ -406,33 +384,29 @@ async function collectRepositoryState(
     );
   }
 
-  const [stagedResult, worktreeResult, untrackedResult, statusResult] =
-    await Promise.all([
-      git.run(["diff", "--cached", "--name-only", "-z", "--"], {
-        cwd: root,
-        signal,
-      }),
-      git.run(["diff", "--name-only", "-z", "--"], {
-        cwd: root,
-        signal,
-      }),
-      git.run(["ls-files", "--others", "--exclude-standard", "-z"], {
-        cwd: root,
-        signal,
-      }),
-      git.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], {
-        cwd: root,
-        signal,
-      }),
-    ]);
+  const [stagedResult, worktreeResult, untrackedResult, statusResult] = await Promise.all([
+    git.run(["diff", "--cached", "--name-only", "-z", "--"], {
+      cwd: root,
+      signal,
+    }),
+    git.run(["diff", "--name-only", "-z", "--"], {
+      cwd: root,
+      signal,
+    }),
+    git.run(["ls-files", "--others", "--exclude-standard", "-z"], {
+      cwd: root,
+      signal,
+    }),
+    git.run(["status", "--porcelain=v1", "-z", "--untracked-files=all"], {
+      cwd: root,
+      signal,
+    }),
+  ]);
 
   const stagedFiles = parseNulList(stagedResult.stdout);
   const worktreeFiles = parseNulList(worktreeResult.stdout);
   const untrackedFiles = parseNulList(untrackedResult.stdout);
-  const resolvedSource = resolveChangeSource(
-    requestedSource,
-    stagedFiles.length > 0,
-  );
+  const resolvedSource = resolveChangeSource(requestedSource, stagedFiles.length > 0);
 
   if (resolvedSource === "staged" && stagedFiles.length === 0) {
     throw new Error(
@@ -485,9 +459,7 @@ async function createFingerprint(
   );
   const [head, snapshots] = await Promise.all([
     getHead(git, state.root, signal),
-    mapWithConcurrency(paths, FILE_IO_CONCURRENCY, (path) =>
-      snapshotPath(state.root, path),
-    ),
+    mapWithConcurrency(paths, FILE_IO_CONCURRENCY, (path) => snapshotPath(state.root, path)),
   ]);
   hash.update(head);
   hash.update("\0");
@@ -506,12 +478,7 @@ export async function collectRepositoryFingerprint(
   requestedSource: ChangeSource,
   signal?: AbortSignal,
 ): Promise<RepositoryFingerprintSnapshot> {
-  const state = await collectRepositoryState(
-    git,
-    cwd,
-    requestedSource,
-    signal,
-  );
+  const state = await collectRepositoryState(git, cwd, requestedSource, signal);
   return {
     resolvedSource: state.resolvedSource,
     fingerprint: await createFingerprint(git, state, signal),
@@ -526,12 +493,7 @@ export async function collectGitChanges(
   maxDiffChars: number,
   signal?: AbortSignal,
 ): Promise<GitChangeContext> {
-  const state = await collectRepositoryState(
-    git,
-    cwd,
-    requestedSource,
-    signal,
-  );
+  const state = await collectRepositoryState(git, cwd, requestedSource, signal);
   const branchPromise = getBranch(git, state.root, signal);
   // 立即标记拒绝已被处理，避免后续步骤先抛错时产生未处理的 Promise 拒绝。
   void branchPromise.catch(() => {});
@@ -543,26 +505,15 @@ export async function collectGitChanges(
 
   if (state.stagedFiles.length > 0) {
     const [stagedDiff, stagedSummary] = await Promise.all([
-      git.run(
-        ["diff", "--cached", ...PARSED_DIFF_ARGS, "--"],
-        { cwd: state.root, signal, timeout: 30_000 },
-      ),
-      collectTrackedSummary(
-        git,
-        state.root,
-        "暂存区变更摘要",
-        true,
+      git.run(["diff", "--cached", ...PARSED_DIFF_ARGS, "--"], {
+        cwd: state.root,
         signal,
-      ),
+        timeout: 30_000,
+      }),
+      collectTrackedSummary(git, state.root, "Staged changes summary", true, signal),
     ]);
     summarySections.push(stagedSummary);
-    fileDiffs.push(
-      ...splitTrackedDiff(
-        "暂存区变更",
-        state.stagedFiles,
-        stagedDiff.stdout,
-      ),
-    );
+    fileDiffs.push(...splitTrackedDiff("Staged changes", state.stagedFiles, stagedDiff.stdout));
   }
 
   if (state.resolvedSource === "all") {
@@ -573,21 +524,11 @@ export async function collectGitChanges(
           signal,
           timeout: 30_000,
         }),
-        collectTrackedSummary(
-          git,
-          state.root,
-          "工作区未暂存变更摘要",
-          false,
-          signal,
-        ),
+        collectTrackedSummary(git, state.root, "Unstaged worktree changes summary", false, signal),
       ]);
       summarySections.push(worktreeSummary);
       fileDiffs.push(
-        ...splitTrackedDiff(
-          "工作区未暂存变更",
-          state.worktreeFiles,
-          worktreeDiff.stdout,
-        ),
+        ...splitTrackedDiff("Unstaged worktree changes", state.worktreeFiles, worktreeDiff.stdout),
       );
     }
 
@@ -604,11 +545,7 @@ export async function collectGitChanges(
     }
   }
 
-  const promptContent = buildPromptChangeContent(
-    summarySections,
-    fileDiffs,
-    maxDiffChars,
-  );
+  const promptContent = buildPromptChangeContent(summarySections, fileDiffs, maxDiffChars);
 
   return {
     root: state.root,

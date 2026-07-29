@@ -1,6 +1,6 @@
-# pi-ai-commit
+# pi-ai-git-commit
 
-`pi-ai-commit` adds a `/git-commit` command to [Pi](https://pi.dev/). It collects the current Git changes, generates a commit message through a separate LLM call, and lets you review, regenerate, or cancel before creating the commit.
+`pi-ai-git-commit` adds a `/git-commit` command to [Pi](https://pi.dev/). It collects the current Git changes, generates a commit message through a separate LLM call, and lets you review, regenerate, or cancel before creating the commit.
 
 The extension creates local commits only. It never runs `git push`.
 
@@ -15,13 +15,13 @@ The extension creates local commits only. It never runs `git push`.
 Install globally for all projects:
 
 ```bash
-pi install npm:pi-ai-commit
+pi install npm:pi-ai-git-commit
 ```
 
 Install for the current project only:
 
 ```bash
-pi install -l npm:pi-ai-commit
+pi install -l npm:pi-ai-git-commit
 ```
 
 A project-local installation is written to `.pi/settings.json` and is loaded after the project is trusted.
@@ -32,7 +32,7 @@ Add the package to the global `~/.pi/agent/settings.json` file:
 
 ```json
 {
-  "packages": ["npm:pi-ai-commit"]
+  "packages": ["npm:pi-ai-git-commit"]
 }
 ```
 
@@ -43,13 +43,13 @@ You can also add the same entry to the project-level `.pi/settings.json` file.
 Install a local checkout persistently:
 
 ```bash
-pi install /absolute/path/to/pi-ai-commit
+pi install /absolute/path/to/pi-ai-git-commit
 ```
 
 Load a local checkout temporarily without changing Pi settings:
 
 ```bash
-pi --no-extensions -e /absolute/path/to/pi-ai-commit
+pi --no-extensions -e /absolute/path/to/pi-ai-git-commit
 ```
 
 See the [Pi Packages documentation](https://pi.dev/docs/latest/packages) for additional installation options.
@@ -77,14 +77,14 @@ Text after the command applies only to the current generation:
 ```
 
 ```text
-/git-commit Write in English, do not use an emoji, and return one line
+/git-commit Do not use an emoji and return one line
 ```
 
 ```text
 /git-commit Use Gitmoji format without a Conventional Commit prefix
 ```
 
-Without an explicit format instruction, the built-in prompt generates Conventional Commits by default:
+One-time instructions may change format and style, but the configured `language` remains authoritative. Without an explicit format instruction, the built-in prompt generates Conventional Commits by default:
 
 ```text
 feat(extension): ✨ add AI-powered Git commit generation
@@ -112,11 +112,11 @@ When `/git-commit` runs, the extension:
 
 The `changeSource` option determines which changes are analyzed and committed.
 
-| Value | Behavior |
-| --- | --- |
-| `auto` | Uses `staged` when the index contains changes; otherwise uses `all`. This is the default. |
-| `staged` | Analyzes and commits only staged changes. It does not modify unstaged or untracked files. |
-| `all` | Analyzes all non-ignored changes. After confirmation, it stages changes with the equivalent of `git add -A -- .` and creates the commit. |
+| Value    | Behavior                                                                                                                                 |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto`   | Uses `staged` when the index contains changes; otherwise uses `all`. This is the default.                                                |
+| `staged` | Analyzes and commits only staged changes. It does not modify unstaged or untracked files.                                                |
+| `all`    | Analyzes all non-ignored changes. After confirmation, it stages changes with the equivalent of `git add -A -- .` and creates the commit. |
 
 `auto` prioritizes an existing partial staging selection. Before using `all`, make sure every non-ignored working-tree change belongs in the same commit.
 
@@ -125,16 +125,16 @@ The `changeSource` option determines which changes are analyzed and committed.
 The global user configuration file is:
 
 ```text
-~/.pi/agent/ai-commit.json
+~/.pi/agent/ai-git-commit.json
 ```
 
 When `PI_CODING_AGENT_DIR` is set, the effective path is:
 
 ```text
-$PI_CODING_AGENT_DIR/ai-commit.json
+$PI_CODING_AGENT_DIR/ai-git-commit.json
 ```
 
-> `~/.pi/ai-commit.json` is not loaded. The configuration file must be placed in the Pi agent directory.
+> `~/.pi/ai-git-commit.json` is not loaded. The configuration file must be placed in the Pi agent directory.
 
 Only fields that need to override the defaults are required. For example:
 
@@ -149,19 +149,21 @@ Only fields that need to override the defaults are required. For example:
 }
 ```
 
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `systemPrompt` | `string` | Built-in prompt | Completely replaces the default system prompt and controls message format and writing rules. |
-| `changeSource` | `staged \| all \| auto` | `auto` | Selects the Git changes to analyze and commit. |
-| `language` | `en \| zh` | `en` | Generates the message in English or Simplified Chinese. |
-| `provider` | `string \| null` | `null` | Provider for the separate generation model. Must be configured together with `model`. |
-| `model` | `string \| null` | `null` | Model ID for the separate generation model. Must be configured together with `provider`. |
-| `maxDiffChars` | `number` | `60000` | Character budget for change content sent to the model. Allowed range: 1000–500000. |
-| `maxOutputTokens` | `number` | `2048` | Model output token limit, including reasoning tokens used by some models. Allowed range: 1–4096. |
+| Field             | Type                    | Default         | Description                                                                                      |
+| ----------------- | ----------------------- | --------------- | ------------------------------------------------------------------------------------------------ |
+| `systemPrompt`    | `string`                | Built-in prompt | Completely replaces the default system prompt and controls message format and writing rules.     |
+| `changeSource`    | `staged \| all \| auto` | `auto`          | Selects the Git changes to analyze and commit.                                                   |
+| `language`        | `en \| zh`              | `en`            | Generates the message in English or Simplified Chinese.                                          |
+| `provider`        | `string \| null`        | `null`          | Provider for the separate generation model. Must be configured together with `model`.            |
+| `model`           | `string \| null`        | `null`          | Model ID for the separate generation model. Must be configured together with `provider`.         |
+| `maxDiffChars`    | `number`                | `60000`         | Character budget for change content sent to the model. Allowed range: 1000–500000.               |
+| `maxOutputTokens` | `number`                | `2048`          | Model output token limit, including reasoning tokens used by some models. Allowed range: 1–4096. |
 
-Package defaults are loaded from `config/default.json`, then matching fields from the user configuration override them. The extension does not load a project-level `.pi/ai-commit.json` file.
+Package defaults are loaded from `config/default.json`, then matching fields from the user configuration override them. The extension does not load a project-level `.pi/ai-git-commit.json` file.
 
 ### Output language
+
+The `language` setting only controls the language of the generated commit message. It does not localize dialogs, error messages, or any other output.
 
 Generate commit messages in English:
 
@@ -190,7 +192,7 @@ Generate commit messages in Simplified Chinese:
 }
 ```
 
-When using the built-in prompt, `/git-commit <instruction>` can also change the format for one generation.
+When using the built-in prompt, `/git-commit <instruction>` can also change the format for one generation, but it cannot override the configured output language.
 
 ### Separate generation model
 
@@ -234,13 +236,13 @@ Pi packages can execute local code with the user's permissions. Review the sourc
 Make sure the file is located at:
 
 ```text
-~/.pi/agent/ai-commit.json
+~/.pi/agent/ai-git-commit.json
 ```
 
 Not at:
 
 ```text
-~/.pi/ai-commit.json
+~/.pi/ai-git-commit.json
 ```
 
 Also verify that the file contains valid JSON, then restart or reload the Pi session.
@@ -274,7 +276,7 @@ The file content, index, or HEAD changed after the message was generated. To pre
 
 The extension reports the model name, stop reason, and response content types without printing repository content or credentials.
 
-- `stop reason: length` — increase `maxOutputTokens` in `ai-commit.json`, up to 4096, or choose a model with a smaller reasoning budget.
+- `stop reason: length` — increase `maxOutputTokens` in `ai-git-commit.json`, up to 4096, or choose a model with a smaller reasoning budget.
 - `content types: thinking` without `text` — the model used its output budget for reasoning before producing the final message; increase `maxOutputTokens`.
 - `stop reason: toolUse` — use a text-generation model and verify provider/model compatibility.
 - A provider request or authentication error — verify the provider, model ID, credentials, base URL, and network connection.
@@ -288,19 +290,19 @@ The extension reports the model name, stop reason, and response content types wi
 Update the extension:
 
 ```bash
-pi update npm:pi-ai-commit
+pi update npm:pi-ai-git-commit
 ```
 
 Remove the global installation:
 
 ```bash
-pi remove npm:pi-ai-commit
+pi remove npm:pi-ai-git-commit
 ```
 
 Remove the project-local installation:
 
 ```bash
-pi remove -l npm:pi-ai-commit
+pi remove -l npm:pi-ai-git-commit
 ```
 
 List installed Pi packages:

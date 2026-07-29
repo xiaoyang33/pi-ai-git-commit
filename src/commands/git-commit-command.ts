@@ -17,7 +17,7 @@ export function registerGitCommitCommand(pi: ExtensionAPI): void {
     /** 执行 /git-commit 命令。 */
     handler: async (args, ctx) => {
       if (!ctx.hasUI) {
-        console.error("[pi-ai-commit] /git-commit requires interactive TUI or RPC mode.");
+        console.error("[pi-ai-git-commit] /git-commit requires interactive TUI or RPC mode.");
         return;
       }
       if (running) {
@@ -30,7 +30,7 @@ export function registerGitCommitCommand(pi: ExtensionAPI): void {
         await ctx.waitForIdle();
         await runCommitFlow(pi, ctx, args.trim());
       } catch (error) {
-        ctx.ui.setStatus("pi-ai-commit", undefined);
+        ctx.ui.setStatus("pi-ai-git-commit", undefined);
         ctx.ui.notify(getErrorMessage(error), "error");
       } finally {
         running = false;

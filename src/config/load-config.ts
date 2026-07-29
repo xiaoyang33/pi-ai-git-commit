@@ -1,8 +1,7 @@
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 import {
   CHANGE_SOURCES,
@@ -12,10 +11,8 @@ import {
   type CommitLanguage,
 } from "../types.ts";
 
-const INTERNAL_CONFIG_PATH = fileURLToPath(
-  new URL("../../config/default.json", import.meta.url),
-);
-const CONFIG_FILE_NAME = "ai-commit.json";
+const INTERNAL_CONFIG_PATH = fileURLToPath(new URL("../../config/default.json", import.meta.url));
+const CONFIG_FILE_NAME = "ai-git-commit.json";
 
 /** 判断未知值是否为普通对象。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -25,24 +22,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** 判断错误是否包含 Node.js 文件系统错误码。 */
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
-}
-
-/** 读取并解析一个必需的 JSON 配置文件。 */
-async function readJsonFile(path: string): Promise<unknown> {
-  let content: string;
-  try {
-    content = await readFile(path, "utf8");
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Failed to read configuration file ${path}: ${detail}`);
-  }
-
-  try {
-    return JSON.parse(content) as unknown;
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Configuration file ${path} is not valid JSON: ${detail}`);
-  }
 }
 
 /** 读取可选 JSON 配置文件，不存在时返回 undefined。 */
@@ -66,11 +45,17 @@ async function readOptionalJsonFile(path: string): Promise<unknown | undefined> 
   }
 }
 
+/** 读取并解析一个必需的 JSON 配置文件。 */
+async function readJsonFile(path: string): Promise<unknown> {
+  const value = await readOptionalJsonFile(path);
+  if (value === undefined) {
+    throw new Error(`Failed to read configuration file ${path}: file not found.`);
+  }
+  return value;
+}
+
 /** 校验并解析一层配置覆盖。 */
-function parseConfigLayer(
-  value: unknown,
-  sourcePath: string,
-): Partial<CommitConfig> {
+function parseConfigLayer(value: unknown, sourcePath: string): Partial<CommitConfig> {
   if (!isRecord(value)) {
     throw new Error(`The root value in configuration file ${sourcePath} must be a JSON object.`);
   }
@@ -89,9 +74,7 @@ function parseConfigLayer(
       typeof value.changeSource !== "string" ||
       !CHANGE_SOURCES.includes(value.changeSource as ChangeSource)
     ) {
-      throw new Error(
-        `Configuration ${sourcePath}: changeSource must be staged, all, or auto.`,
-      );
+      throw new Error(`Configuration ${sourcePath}: changeSource must be staged, all, or auto.`);
     }
     parsed.changeSource = value.changeSource as ChangeSource;
   }
@@ -107,20 +90,14 @@ function parseConfigLayer(
   }
 
   if ("provider" in value) {
-    if (
-      value.provider !== null &&
-      (typeof value.provider !== "string" || !value.provider.trim())
-    ) {
+    if (value.provider !== null && (typeof value.provider !== "string" || !value.provider.trim())) {
       throw new Error(`Configuration ${sourcePath}: provider must be a non-empty string or null.`);
     }
     parsed.provider = value.provider as string | null;
   }
 
   if ("model" in value) {
-    if (
-      value.model !== null &&
-      (typeof value.model !== "string" || !value.model.trim())
-    ) {
+    if (value.model !== null && (typeof value.model !== "string" || !value.model.trim())) {
       throw new Error(`Configuration ${sourcePath}: model must be a non-empty string or null.`);
     }
     parsed.model = value.model as string | null;
@@ -158,10 +135,7 @@ function parseConfigLayer(
 }
 
 /** 将默认配置层校验为完整配置。 */
-function requireCompleteConfig(
-  value: Partial<CommitConfig>,
-  sourcePath: string,
-): CommitConfig {
+function requireCompleteConfig(value: Partial<CommitConfig>, sourcePath: string): CommitConfig {
   const requiredKeys: Array<keyof CommitConfig> = [
     "systemPrompt",
     "changeSource",
@@ -190,7 +164,7 @@ function validateModelSelection(config: CommitConfig): void {
 }
 
 /**
- * 读取包内完整默认值，并用全局 ~/.pi/agent/ai-commit.json 覆盖同名字段。
+ * 读取包内完整默认值，并用全局 ~/.pi/agent/ai-git-commit.json 覆盖同名字段。
  */
 export async function loadCommitConfig(): Promise<CommitConfig> {
   const defaultLayer = parseConfigLayer(

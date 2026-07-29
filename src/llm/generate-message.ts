@@ -1,14 +1,9 @@
-import { complete, type UserMessage } from "@earendil-works/pi-ai/compat";
+import type { CommitConfig, GeneratedCommitMessage } from "../types.ts";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
-import type {
-  CommitConfig,
-  GeneratedCommitMessage,
-} from "../types.ts";
-import {
-  formatSafeErrorDetail,
-  parseCommitCompletionResponse,
-} from "./parse-response.ts";
+import { complete, type UserMessage } from "@earendil-works/pi-ai/compat";
+
+import { formatSafeErrorDetail, parseCommitCompletionResponse } from "./parse-response.ts";
 
 type SelectedModel = NonNullable<ExtensionCommandContext["model"]>;
 type ModelAuthResult = Awaited<
@@ -16,15 +11,12 @@ type ModelAuthResult = Awaited<
 >;
 
 /** 根据配置选择侧通道模型，但不修改当前会话模型。 */
-function resolveModel(
-  config: CommitConfig,
-  ctx: ExtensionCommandContext,
-): SelectedModel {
+function resolveModel(config: CommitConfig, ctx: ExtensionCommandContext): SelectedModel {
   if (config.provider !== null && config.model !== null) {
     const configuredModel = ctx.modelRegistry.find(config.provider, config.model);
     if (!configuredModel) {
       throw new Error(
-        `Configured model ${config.provider}/${config.model} was not found in the Pi model registry. Check provider and model in ai-commit.json.`,
+        `Configured model ${config.provider}/${config.model} was not found in the Pi model registry. Check provider and model in ai-git-commit.json.`,
       );
     }
     return configuredModel;
@@ -32,7 +24,7 @@ function resolveModel(
 
   if (!ctx.model) {
     throw new Error(
-      "No model is available in the current session. Select a model in Pi or configure provider and model in ai-commit.json.",
+      "No model is available in the current session. Select a model in Pi or configure provider and model in ai-git-commit.json.",
     );
   }
   return ctx.model;
@@ -70,10 +62,7 @@ export async function generateCommitMessage(
 ): Promise<GeneratedCommitMessage> {
   const model = resolveModel(config, ctx);
   const modelLabel = `${model.provider}/${model.id}`;
-  const maxOutputTokens = selectMaxTokens(
-    config.maxOutputTokens,
-    model.maxTokens,
-  );
+  const maxOutputTokens = selectMaxTokens(config.maxOutputTokens, model.maxTokens);
   const auth = await getModelAuth(model, modelLabel, ctx);
   if (!auth.ok) {
     throw new Error(

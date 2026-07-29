@@ -1,10 +1,5 @@
+import type { CommitReviewAction, GeneratedCommitMessage, GitChangeContext } from "../types.ts";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-
-import type {
-  CommitReviewAction,
-  GeneratedCommitMessage,
-  GitChangeContext,
-} from "../types.ts";
 
 const COMMIT_OPTION = "Commit Changes";
 const REGENERATE_OPTION = "Regenerate";
@@ -25,11 +20,7 @@ export async function showCommitReviewDialog(
     "Choose the next action:",
   ].join("\n");
 
-  const selected = await ctx.ui.select(title, [
-    COMMIT_OPTION,
-    REGENERATE_OPTION,
-    CANCEL_OPTION,
-  ]);
+  const selected = await ctx.ui.select(title, [COMMIT_OPTION, REGENERATE_OPTION, CANCEL_OPTION]);
 
   if (selected === COMMIT_OPTION) {
     return "commit";

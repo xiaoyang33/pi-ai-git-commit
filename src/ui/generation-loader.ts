@@ -1,13 +1,8 @@
-import {
-  BorderedLoader,
-  type ExtensionCommandContext,
-} from "@earendil-works/pi-coding-agent";
+import type { CommitConfig, GeneratedCommitMessage } from "../types.ts";
+
+import { BorderedLoader, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 
 import { generateCommitMessage } from "../llm/generate-message.ts";
-import type {
-  CommitConfig,
-  GeneratedCommitMessage,
-} from "../types.ts";
 
 interface GenerationOutcome {
   ok: boolean;
@@ -29,29 +24,25 @@ export async function generateWithWorkingState(
   ctx: ExtensionCommandContext,
   isRegeneration: boolean,
 ): Promise<GeneratedCommitMessage> {
-  const message = isRegeneration
-    ? "Regenerating commit message…"
-    : "Generating commit message…";
+  const message = isRegeneration ? "Regenerating commit message…" : "Generating commit message…";
 
   if (ctx.mode !== "tui") {
     ctx.ui.notify(message, "info");
     return generateCommitMessage(config, prompt, ctx);
   }
 
-  const outcome = await ctx.ui.custom<GenerationOutcome>(
-    (tui, theme, _keybindings, done) => {
-      const loader = new BorderedLoader(tui, theme, message, {
-        cancellable: false,
-      });
+  const outcome = await ctx.ui.custom<GenerationOutcome>((tui, theme, _keybindings, done) => {
+    const loader = new BorderedLoader(tui, theme, message, {
+      cancellable: false,
+    });
 
-      generateCommitMessage(config, prompt, ctx, loader.signal).then(
-        (generated) => done({ ok: true, generated }),
-        (error: unknown) => done({ ok: false, error: getGenerationError(error) }),
-      );
+    generateCommitMessage(config, prompt, ctx, loader.signal).then(
+      (generated) => done({ ok: true, generated }),
+      (error: unknown) => done({ ok: false, error: getGenerationError(error) }),
+    );
 
-      return loader;
-    },
-  );
+    return loader;
+  });
 
   if (!outcome) {
     throw new Error("The commit message loading view closed unexpectedly.");
