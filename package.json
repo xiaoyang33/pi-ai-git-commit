@@ -1,6 +1,6 @@
 {
   "name": "pi-ai-git-commit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A Pi extension that generates and reviews Git commit messages through a side-channel LLM call.",
   "keywords": [
     "ai",
@@ -24,6 +24,7 @@
   "files": [
     "config/**/*.json",
     "src/**/*.ts",
+    "templates/**/*.md",
     "README.md",
     "LICENSE",
     "tsconfig.json"

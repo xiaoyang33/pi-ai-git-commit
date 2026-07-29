@@ -9,7 +9,8 @@ export type CommitLanguage = (typeof COMMIT_LANGUAGES)[number];
 export type ResolvedChangeSource = Exclude<ChangeSource, "auto">;
 
 export interface CommitConfig {
-  prompt: string;
+  /** 生效的系统提示词模板名，内容从模板文件加载。 */
+  template: string;
   instructions: string | null;
   changeSource: ChangeSource;
   language: CommitLanguage;

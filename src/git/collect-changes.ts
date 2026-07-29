@@ -3,7 +3,7 @@ import type { ChangeSource, GitChangeContext, ResolvedChangeSource } from "../ty
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, open, readlink } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { mapWithConcurrency } from "../utils/map-concurrency.ts";
 import {
@@ -13,7 +13,7 @@ import {
   type ChangeSummarySection,
   type RawFileDiff,
 } from "./build-prompt-content.ts";
-import { GitClient } from "./git-client.ts";
+import { formatGitError, GitClient } from "./git-client.ts";
 
 interface UntrackedDiffResult {
   entries: RawFileDiff[];
@@ -73,6 +73,30 @@ function getFsErrorCode(error: unknown): string | undefined {
 /** 判断错误是否为文件不存在。 */
 function isMissingFileError(error: unknown): boolean {
   return getFsErrorCode(error) === "ENOENT";
+}
+
+/** 判断当前目录或任一父目录是否存在 Git 工作树标记。 */
+async function hasGitWorktreeMarker(cwd: string): Promise<boolean> {
+  let current = resolve(cwd);
+  // 先验证 cwd 本身可访问；目录缺失或无权限属于环境故障，不能静默当作“非 Git 仓库”。
+  await lstat(current);
+
+  for (;;) {
+    try {
+      await lstat(join(current, ".git"));
+      return true;
+    } catch (error) {
+      if (!isMissingFileError(error)) {
+        throw error;
+      }
+    }
+
+    const parent = dirname(current);
+    if (parent === current) {
+      return false;
+    }
+    current = parent;
+  }
 }
 
 /** 将仓库相对路径解析为仓库内的绝对路径。 */
@@ -392,6 +416,27 @@ export async function resolveGitRepositoryRoot(
     signal,
   });
   return result.stdout.trim();
+}
+
+/** 解析仓库根目录；仅在确实没有工作树标记时返回 undefined，真实 Git 故障继续上抛。 */
+export async function tryResolveGitRepositoryRoot(
+  git: GitClient,
+  cwd: string,
+): Promise<string | undefined> {
+  const args = ["rev-parse", "--show-toplevel"];
+  const result = await git.run(args, {
+    cwd,
+    acceptedExitCodes: [0, 128],
+  });
+  if (result.code === 0) {
+    return result.stdout.trim();
+  }
+
+  const usesExplicitGitEnvironment = Boolean(process.env.GIT_DIR || process.env.GIT_WORK_TREE);
+  if (usesExplicitGitEnvironment || (await hasGitWorktreeMarker(cwd))) {
+    throw new Error(`Git command git rev-parse failed: ${formatGitError(result)}`);
+  }
+  return undefined;
 }
 
 /** 收集来源解析和指纹计算共同依赖的轻量仓库状态。 */

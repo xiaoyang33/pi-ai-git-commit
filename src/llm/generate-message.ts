@@ -82,6 +82,7 @@ function createGenerationAbortError(
 /** 使用选定模型发起独立的侧通道调用并生成提交信息。 */
 export async function generateCommitMessage(
   config: CommitConfig,
+  systemPrompt: string,
   prompt: string,
   ctx: ExtensionCommandContext,
   signal?: AbortSignal,
@@ -108,7 +109,7 @@ export async function generateCommitMessage(
     response = await complete(
       model,
       {
-        systemPrompt: config.prompt,
+        systemPrompt,
         messages: [userMessage],
       },
       {

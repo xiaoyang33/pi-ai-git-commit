@@ -28,9 +28,14 @@ describe("loadCommitConfig", () => {
     await rm(projectDir, { recursive: true, force: true });
   });
 
-  /** 写入全局配置文件。 */
+  /** 写入全局配置文件（位于 <agentDir>/ai-git-commit/ 子目录）。 */
   async function writeGlobalConfig(value: unknown): Promise<void> {
-    await writeFile(join(agentDir, "ai-git-commit.json"), JSON.stringify(value), "utf8");
+    await mkdir(join(agentDir, "ai-git-commit"), { recursive: true });
+    await writeFile(
+      join(agentDir, "ai-git-commit", "ai-git-commit.json"),
+      JSON.stringify(value),
+      "utf8",
+    );
   }
 
   /** 写入项目级配置文件。 */
@@ -42,6 +47,7 @@ describe("loadCommitConfig", () => {
   it("没有任何用户配置时返回包内默认值", async () => {
     const config = await loadCommitConfig(projectDir);
 
+    assert.equal(config.template, "default");
     assert.equal(config.language, "en");
     assert.equal(config.changeSource, "auto");
     assert.equal(config.provider, null);
@@ -133,6 +139,28 @@ describe("loadCommitConfig", () => {
     await writeFile(join(projectDir, ".pi", "ai-git-commit.json"), "{ not json", "utf8");
 
     await assert.rejects(loadCommitConfig(projectDir), /is not valid JSON/);
+  });
+
+  it("template 字段可被各层配置覆盖", async () => {
+    await writeGlobalConfig({ template: "team-style" });
+
+    const config = await loadCommitConfig(projectDir);
+
+    assert.equal(config.template, "team-style");
+  });
+
+  it("template 字段为非法模板名时报错", async () => {
+    await writeProjectConfig({ template: "../evil" });
+    await assert.rejects(loadCommitConfig(projectDir), /template must be a template name/);
+
+    await writeProjectConfig({ template: "" });
+    await assert.rejects(loadCommitConfig(projectDir), /template must be a template name/);
+  });
+
+  it("已移除的 prompt 字段出现时报错并提示迁移", async () => {
+    await writeProjectConfig({ prompt: "custom prompt" });
+
+    await assert.rejects(loadCommitConfig(projectDir), /prompt field has been removed/);
   });
 
   it("provider 与 model 跨层配置不成对时报错", async () => {

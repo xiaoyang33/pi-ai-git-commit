@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
-import { resolveGitRepositoryRoot } from "../src/git/collect-changes.ts";
+import {
+  resolveGitRepositoryRoot,
+  tryResolveGitRepositoryRoot,
+} from "../src/git/collect-changes.ts";
 import { collectRecentCommitSubjects } from "../src/git/commit-history.ts";
 import { GitClient, formatGitError, type GitRunResult } from "../src/git/git-client.ts";
 
@@ -131,4 +137,29 @@ test("resolveGitRepositoryRoot 返回 Git 解析的仓库根目录", async () =>
     createPi({ stdout: "/repo/root\n", stderr: "", code: 0, killed: false }),
   );
   assert.equal(await resolveGitRepositoryRoot(git, "/repo/root/packages/app"), "/repo/root");
+});
+
+test("tryResolveGitRepositoryRoot 仅为真正的非仓库目录返回 undefined", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "ai-git-commit-non-repo-"));
+  try {
+    const git = new GitClient(
+      createPi({ stdout: "", stderr: "fatal: not a git repository", code: 128, killed: false }),
+    );
+    assert.equal(await tryResolveGitRepositoryRoot(git, cwd), undefined);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("tryResolveGitRepositoryRoot 不吞掉带 Git 标记的仓库故障", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "ai-git-commit-broken-repo-"));
+  try {
+    await mkdir(join(cwd, ".git"));
+    const git = new GitClient(
+      createPi({ stdout: "", stderr: "fatal: disk I/O error", code: 128, killed: false }),
+    );
+    await assert.rejects(tryResolveGitRepositoryRoot(git, cwd), /disk I\/O error/);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });

@@ -7,6 +7,7 @@ import { createGitCommit } from "../git/commit.ts";
 import { GitClient } from "../git/git-client.ts";
 import { GenerationCancelledError } from "../llm/generate-message.ts";
 import { buildCommitPrompt } from "../prompt/build-prompt.ts";
+import { assertTemplateWithinBudget, loadTemplate } from "../templates/load-template.ts";
 import { generateWithWorkingState } from "../ui/generation-loader.ts";
 import { showCommitReviewDialog } from "../ui/review-dialog.ts";
 
@@ -28,6 +29,16 @@ export async function runCommitFlow(
   const git = new GitClient(pi);
   const repositoryRoot = await resolveGitRepositoryRoot(git, ctx.cwd);
   const config = await loadCommitConfig(repositoryRoot);
+  // 模板内容整个工作流只解析一次，重复生成复用同一系统提示词。
+  const template = await loadTemplate(config.template);
+  if (template.fallbackReason !== undefined) {
+    ctx.ui.notify(
+      `Template "${template.requestedName}" could not be loaded. Using built-in "${template.resolvedName}" instead.\n${template.fallbackReason}`,
+      "warning",
+    );
+  }
+  assertTemplateWithinBudget(template, config.maxDiffChars);
+  const systemPrompt = template.content;
   let previousMessage: string | undefined;
 
   for (;;) {
@@ -55,6 +66,7 @@ export async function runCommitFlow(
       });
       generated = await generateWithWorkingState(
         config,
+        systemPrompt,
         prompt,
         ctx,
         previousMessage !== undefined,

@@ -1,8 +1,8 @@
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isValidTemplateName } from "../templates/load-template.ts";
 import {
   CHANGE_SOURCES,
   COMMIT_LANGUAGES,
@@ -10,6 +10,7 @@ import {
   type CommitConfig,
   type CommitLanguage,
 } from "../types.ts";
+import { getGlobalExtensionDir } from "./paths.ts";
 
 const INTERNAL_CONFIG_PATH = fileURLToPath(new URL("../../config/default.json", import.meta.url));
 const CONFIG_FILE_NAME = "ai-git-commit.json";
@@ -64,10 +65,18 @@ function parseConfigLayer(value: unknown, sourcePath: string): Partial<CommitCon
   const parsed: Partial<CommitConfig> = {};
 
   if ("prompt" in value) {
-    if (typeof value.prompt !== "string" || !value.prompt.trim()) {
-      throw new Error(`Configuration ${sourcePath}: prompt must be a non-empty string.`);
+    throw new Error(
+      `Configuration ${sourcePath}: the prompt field has been removed. Move its content into a template file under ~/.pi/agent/ai-git-commit/templates/ and set the template field to that template name.`,
+    );
+  }
+
+  if ("template" in value) {
+    if (typeof value.template !== "string" || !isValidTemplateName(value.template)) {
+      throw new Error(
+        `Configuration ${sourcePath}: template must be a template name using letters, digits, dots, hyphens, or underscores, starting with a letter or digit.`,
+      );
     }
-    parsed.prompt = value.prompt;
+    parsed.template = value.template;
   }
 
   if ("instructions" in value) {
@@ -196,7 +205,7 @@ function parseConfigLayer(value: unknown, sourcePath: string): Partial<CommitCon
 /** 将默认配置层校验为完整配置。 */
 function requireCompleteConfig(value: Partial<CommitConfig>, sourcePath: string): CommitConfig {
   const requiredKeys: Array<keyof CommitConfig> = [
-    "prompt",
+    "template",
     "instructions",
     "changeSource",
     "language",
@@ -227,7 +236,7 @@ function validateModelSelection(config: CommitConfig): void {
 }
 
 /**
- * 读取包内完整默认值，随后依次用全局 ~/.pi/agent/ai-git-commit.json 与
+ * 读取包内完整默认值，随后依次用全局 ~/.pi/agent/ai-git-commit/ai-git-commit.json 与
  * 项目级 <projectDir>/.pi/ai-git-commit.json 覆盖同名字段。
  */
 export async function loadCommitConfig(projectDir?: string): Promise<CommitConfig> {
@@ -237,7 +246,7 @@ export async function loadCommitConfig(projectDir?: string): Promise<CommitConfi
   );
   let config = requireCompleteConfig(defaultLayer, INTERNAL_CONFIG_PATH);
 
-  const globalConfigPath = join(getAgentDir(), CONFIG_FILE_NAME);
+  const globalConfigPath = join(getGlobalExtensionDir(), CONFIG_FILE_NAME);
   const globalConfig = await readOptionalJsonFile(globalConfigPath);
   if (globalConfig !== undefined) {
     config = {

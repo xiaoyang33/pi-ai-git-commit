@@ -10,7 +10,8 @@ The extension creates local commits only. It never runs `git push`.
 - ✅ Interactive review before anything is written: commit, edit the message in a multi-line editor, regenerate, or cancel
 - 🎯 One-time instructions: `/git-commit <instruction>` adjusts format and style for a single generation
 - 📌 Persistent preferences: the `instructions` option injects your style rules into every generation and can optionally use recent commit subjects as a style reference
-- 🌐 Output language switch (English, Simplified Chinese, Japanese, Korean, German, French) and a fully replaceable `prompt`
+- 🌐 Output language switch (English, Simplified Chinese, Japanese, Korean, German, French) and fully replaceable prompt templates
+- 🗂 Template management: create, switch, and remove prompt templates interactively with `/git-commit add`, `list`, and `remove`
 - 🧹 Prompt budget management: filters lockfile, binary, and Base64 noise while keeping every file status visible in a structured summary
 - 🔒 Safety first: a repository fingerprint blocks committing unreviewed changes; never pushes, never bypasses hooks
 
@@ -115,6 +116,45 @@ feat(extension): ✨ add AI-powered Git commit generation
 
 For bodies that summarize two or more parallel changes, the built-in prompt prefers concise `- ` bullets with one factual change per item. A single cause, consequence, or compatibility note remains a prose paragraph, and simple changes do not require a body.
 
+### Add a template
+
+`/git-commit add` with no arguments creates a new prompt template interactively:
+
+```text
+/git-commit add
+```
+
+The flow asks for a template name, opens a multi-line editor for the template content, saves the file to `~/.pi/agent/ai-git-commit/templates/<name>.md`, and offers to activate it immediately. If a template with the same name already exists, the flow asks before overwriting it.
+
+Only the exact no-argument command is treated as the template shortcut. Additional text remains a one-time commit instruction, so `/git-commit add a scope` generates a commit message using that instruction instead of opening template management.
+
+### List and switch templates
+
+`/git-commit list` with no arguments shows every available template in a selector:
+
+```text
+/git-commit list
+```
+
+The selector merges built-in templates with the files in `~/.pi/agent/ai-git-commit/templates/` (a user template with the same name replaces the built-in one), lists user templates before built-in ones, and marks the currently active entry. Use the arrow keys to pick a template and press Enter to activate it; press Esc to leave everything unchanged.
+
+The selection is written to the closest configuration layer:
+
+1. If the project has `<repository>/.pi/ai-git-commit.json`, its `template` field is updated.
+2. Otherwise the global `~/.pi/agent/ai-git-commit/ai-git-commit.json` is updated, and the file is created when it does not exist yet.
+
+### Remove a template
+
+`/git-commit remove` with no arguments opens a selector for templates in `~/.pi/agent/ai-git-commit/templates/`:
+
+```text
+/git-commit remove
+```
+
+The command always asks for confirmation before deletion. Built-in templates cannot be removed; deleting a user template named `default` simply reveals the built-in default again. Additional text remains a one-time commit instruction, so `/git-commit remove emoji` requests a commit message without emoji rather than removing a template.
+
+If the deleted template is still referenced by the current project or global configuration, those `template` fields are reset to `default` automatically, so the next generation keeps working.
+
 ## Behavior
 
 When `/git-commit` runs, the extension:
@@ -144,27 +184,26 @@ The `changeSource` option determines which changes are analyzed and committed.
 The global user configuration file is:
 
 ```text
-~/.pi/agent/ai-git-commit.json
+~/.pi/agent/ai-git-commit/ai-git-commit.json
 ```
 
 When `PI_CODING_AGENT_DIR` is set, the effective path is:
 
 ```text
-$PI_CODING_AGENT_DIR/ai-git-commit.json
+$PI_CODING_AGENT_DIR/ai-git-commit/ai-git-commit.json
 ```
-
-> `~/.pi/ai-git-commit.json` is not loaded. The configuration file must be placed in the Pi agent directory.
 
 Only fields that need to override the defaults are required. For example:
 
 ```json
 {
+  "template": "default",
   "language": "en",
   "changeSource": "auto",
   "instructions": "Never use emoji. Always include a scope.",
   "provider": null,
   "model": null,
-  "maxDiffChars": 60000,
+  "maxDiffChars": 50000,
   "maxOutputTokens": 2048,
   "commitHistoryCount": 0,
   "signoff": false,
@@ -172,19 +211,19 @@ Only fields that need to override the defaults are required. For example:
 }
 ```
 
-| Field                | Type                               | Default         | Description                                                                                                 |
-| -------------------- | ---------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
-| `prompt`             | `string`                           | Built-in prompt | Completely replaces the default system prompt and controls message format and writing rules.                |
-| `instructions`       | `string \| null`                   | `null`          | Persistent style preferences appended to every generation. Maximum length: 16000 characters.                |
-| `changeSource`       | `staged \| all \| auto`            | `auto`          | Selects the Git changes to analyze and commit.                                                              |
-| `language`           | `en \| zh \| ja \| ko \| de \| fr` | `en`            | Output language of the generated message: English, Simplified Chinese, Japanese, Korean, German, or French. |
-| `provider`           | `string \| null`                   | `null`          | Provider for the separate generation model. Must be configured together with `model`.                       |
-| `model`              | `string \| null`                   | `null`          | Model ID for the separate generation model. Must be configured together with `provider`.                    |
-| `maxDiffChars`       | `number`                           | `60000`         | Character budget for change content sent to the model. Allowed range: 1000–500000.                          |
-| `maxOutputTokens`    | `number`                           | `2048`          | Model output token limit, including reasoning tokens used by some models. Allowed range: 1–4096.            |
-| `commitHistoryCount` | `number`                           | `0`             | Number of recent commit subjects injected as a style reference. `0` disables it. Allowed range: 0–50.       |
-| `signoff`            | `boolean`                          | `false`         | Adds a DCO `Signed-off-by` trailer by committing with `--signoff`.                                          |
-| `timeoutMs`          | `number \| null`                   | `null`          | Timeout for the generation request in milliseconds. `null` disables it. Allowed range: 1000–600000.         |
+| Field                | Type                               | Default   | Description                                                                                                                                                                                                                      |
+| -------------------- | ---------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `template`           | `string`                           | `default` | Name of the prompt template that fully controls message format and writing rules. User templates take precedence over built-ins. A non-default template that cannot be read falls back to the built-in `default` with a warning. |
+| `instructions`       | `string \| null`                   | `null`    | Persistent style preferences appended to every generation. Maximum length: 16000 characters.                                                                                                                                     |
+| `changeSource`       | `staged \| all \| auto`            | `auto`    | Selects the Git changes to analyze and commit.                                                                                                                                                                                   |
+| `language`           | `en \| zh \| ja \| ko \| de \| fr` | `en`      | Output language of the generated message: English, Simplified Chinese, Japanese, Korean, German, or French.                                                                                                                      |
+| `provider`           | `string \| null`                   | `null`    | Provider for the separate generation model. Must be configured together with `model`.                                                                                                                                            |
+| `model`              | `string \| null`                   | `null`    | Model ID for the separate generation model. Must be configured together with `provider`.                                                                                                                                         |
+| `maxDiffChars`       | `number`                           | `50000`   | Unicode character budget for change content and the maximum allowed template length. Template content is checked separately from the dynamic change prompt. Allowed range: 1000–500000.                                          |
+| `maxOutputTokens`    | `number`                           | `2048`    | Model output token limit, including reasoning tokens used by some models. Allowed range: 1–4096.                                                                                                                                 |
+| `commitHistoryCount` | `number`                           | `0`       | Number of recent commit subjects injected as a style reference. `0` disables it. Allowed range: 0–50.                                                                                                                            |
+| `signoff`            | `boolean`                          | `false`   | Adds a DCO `Signed-off-by` trailer by committing with `--signoff`.                                                                                                                                                               |
+| `timeoutMs`          | `number \| null`                   | `null`    | Timeout for the generation request in milliseconds. `null` disables it. Allowed range: 1000–600000.                                                                                                                              |
 
 Package defaults are loaded from `config/default.json` first, then the global configuration overrides them, and finally the project-level configuration overrides both:
 
@@ -262,18 +301,34 @@ By default the generation request waits until the model responds. Set `timeoutMs
 
 When the timeout is reached, the request is aborted and an error explains how to adjust the value. In TUI mode, the generation loader can also be cancelled manually. Allowed range: 1000–600000 milliseconds; `null` disables the timeout.
 
+Reasoning models can spend a long time thinking before the final message, and their thinking tokens count against `maxOutputTokens`. When the separate generation model is a reasoning model, set `timeoutMs` so slow generations fail with an actionable error instead of waiting silently, and increase `maxOutputTokens` if the model runs out of budget before producing text.
+
 ### Custom message format
 
-`prompt` has final authority over the message format. It completely replaces the built-in prompt and is not restricted by an internal Conventional Commit validator.
+The `template` field selects the prompt template that has final authority over the message format. Templates are Markdown files resolved by name, with user templates taking precedence over the built-in ones:
+
+```text
+~/.pi/agent/ai-git-commit/templates/<name>.md   (user templates)
+<package>/templates/<name>.md                   (built-in templates)
+```
+
+The built-in `default` template generates Conventional Commits with an optional type-matched emoji. To use a custom format, create a template file such as `~/.pi/agent/ai-git-commit/templates/team-style.md`:
+
+```text
+Generate one accurate and concise commit message. Start the subject with an uppercase verb and keep it under 50 characters. Return only the final message.
+```
+
+Then select it in the configuration:
 
 ```json
 {
-  "language": "en",
-  "prompt": "Generate one accurate and concise commit message. Use Gitmoji format without a Conventional Commit prefix. Return only the final message."
+  "template": "team-style"
 }
 ```
 
-When using the built-in prompt, `/git-commit <instruction>` can also change the format for one generation, but it cannot override the configured output language.
+A user template with the same name as a built-in one (for example `default.md`) overrides the built-in version. A missing, empty, or unreadable non-default template falls back to the built-in `default` and emits a warning. A user-provided `default.md` is authoritative: if that file is empty or unreadable, generation stops with an actionable error instead of silently bypassing it.
+
+Template content is counted by Unicode characters. If it exceeds `maxDiffChars`, generation stops before the model request and asks you to shorten the template or increase the configured budget. The dynamic repository-change budget remains independent. When using the built-in template, `/git-commit <instruction>` can also change the format for one generation, but it cannot override the configured output language.
 
 ### Separate generation model
 
@@ -317,13 +372,14 @@ Pi packages can execute local code with the user's permissions. Review the sourc
 Make sure the file is located at:
 
 ```text
-~/.pi/agent/ai-git-commit.json
+~/.pi/agent/ai-git-commit/ai-git-commit.json
 ```
 
 Not at:
 
 ```text
 ~/.pi/ai-git-commit.json
+~/.pi/agent/ai-git-commit.json
 ```
 
 Also verify that the file contains valid JSON, then restart or reload the Pi session.
@@ -390,22 +446,6 @@ List installed Pi packages:
 
 ```bash
 pi list
-```
-
-## Local development
-
-Run a local checkout directly from source:
-
-```bash
-git clone https://github.com/xiaoyang33/pi-ai-git-commit.git
-pi --no-extensions -e /path/to/pi-ai-git-commit
-```
-
-Run the full validation pipeline (typecheck, lint, format check, tests, pack check):
-
-```bash
-pnpm install
-pnpm run validate
 ```
 
 ## License

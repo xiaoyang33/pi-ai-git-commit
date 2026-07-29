@@ -21,6 +21,7 @@ function getGenerationError(error: unknown): string {
  */
 export async function generateWithWorkingState(
   config: CommitConfig,
+  systemPrompt: string,
   prompt: string,
   ctx: ExtensionCommandContext,
   isRegeneration: boolean,
@@ -29,7 +30,7 @@ export async function generateWithWorkingState(
 
   if (ctx.mode !== "tui") {
     ctx.ui.notify(message, "info");
-    return generateCommitMessage(config, prompt, ctx);
+    return generateCommitMessage(config, systemPrompt, prompt, ctx);
   }
 
   const outcome = await ctx.ui.custom<GenerationOutcome>((tui, theme, _keybindings, done) => {
@@ -37,7 +38,7 @@ export async function generateWithWorkingState(
       cancellable: true,
     });
 
-    generateCommitMessage(config, prompt, ctx, loader.signal).then(
+    generateCommitMessage(config, systemPrompt, prompt, ctx, loader.signal).then(
       (generated) => done({ ok: true, generated }),
       (error: unknown) =>
         done({
