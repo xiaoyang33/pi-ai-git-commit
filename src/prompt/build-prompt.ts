@@ -6,9 +6,19 @@ export interface CommitPromptOptions {
   previousMessage?: string;
 }
 
+/** 每种可配置语言在提示词中的英文声明文本。 */
+const LANGUAGE_DECLARATIONS: Record<CommitLanguage, string> = {
+  en: "English (en)",
+  zh: "Simplified Chinese (zh)",
+  ja: "Japanese (ja)",
+  ko: "Korean (ko)",
+  de: "German (de)",
+  fr: "French (fr)",
+};
+
 /** 将语言配置转换为模型必须遵循的英文输出语言说明。 */
 function describeLanguage(language: CommitLanguage): string {
-  return language === "zh" ? "Simplified Chinese (zh)" : "English (en)";
+  return LANGUAGE_DECLARATIONS[language];
 }
 
 /** 将实际变更来源转换为清晰的英文提示文本。 */

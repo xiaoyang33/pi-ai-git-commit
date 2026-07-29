@@ -77,11 +77,19 @@ describe("loadCommitConfig", () => {
     assert.equal(config.language, "zh");
   });
 
+  it("支持新增的语言枚举值", async () => {
+    await writeProjectConfig({ language: "ja" });
+
+    const config = await loadCommitConfig(projectDir);
+
+    assert.equal(config.language, "ja");
+  });
+
   it("项目级配置字段非法时报错并包含项目配置路径", async () => {
-    await writeProjectConfig({ language: "fr" });
+    await writeProjectConfig({ language: "jp" });
 
     await assert.rejects(loadCommitConfig(projectDir), (error: Error) => {
-      assert.match(error.message, /language must be en or zh/);
+      assert.match(error.message, /language must be one of en, zh, ja, ko, de, fr/);
       assert.ok(error.message.includes(join(projectDir, ".pi", "ai-git-commit.json")));
       return true;
     });

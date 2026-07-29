@@ -2,7 +2,7 @@ export const CHANGE_SOURCES = ["staged", "all", "auto"] as const;
 
 export type ChangeSource = (typeof CHANGE_SOURCES)[number];
 
-export const COMMIT_LANGUAGES = ["en", "zh"] as const;
+export const COMMIT_LANGUAGES = ["en", "zh", "ja", "ko", "de", "fr"] as const;
 
 export type CommitLanguage = (typeof COMMIT_LANGUAGES)[number];
 
@@ -38,6 +38,12 @@ export interface GeneratedCommitMessage {
 }
 
 export type CommitReviewAction = "commit" | "regenerate" | "cancel";
+
+export interface CommitReviewResult {
+  action: CommitReviewAction;
+  /** 最终确认的提交消息，可能已在审阅对话框中被手动编辑。 */
+  message: string;
+}
 
 export interface GitCommitResult {
   hash: string;

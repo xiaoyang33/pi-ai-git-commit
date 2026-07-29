@@ -84,7 +84,9 @@ function parseConfigLayer(value: unknown, sourcePath: string): Partial<CommitCon
       typeof value.language !== "string" ||
       !COMMIT_LANGUAGES.includes(value.language as CommitLanguage)
     ) {
-      throw new Error(`Configuration ${sourcePath}: language must be en or zh.`);
+      throw new Error(
+        `Configuration ${sourcePath}: language must be one of ${COMMIT_LANGUAGES.join(", ")}.`,
+      );
     }
     parsed.language = value.language as CommitLanguage;
   }

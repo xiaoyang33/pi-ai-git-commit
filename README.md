@@ -1,15 +1,15 @@
 # pi-ai-git-commit
 
-`pi-ai-git-commit` adds a `/git-commit` command to [Pi](https://pi.dev/). It collects the current Git changes, generates a commit message through a separate LLM call, and lets you review, regenerate, or cancel before creating the commit.
+`pi-ai-git-commit` adds a `/git-commit` command to [Pi](https://pi.dev/). It collects the current Git changes, generates a commit message through a separate LLM call, and lets you review, edit, regenerate, or cancel before creating the commit.
 
 The extension creates local commits only. It never runs `git push`.
 
 ## Features
 
 - 🤖 Generates commit messages from staged, unstaged, and untracked changes through a separate LLM call, without switching the session model
-- ✅ Interactive review before anything is written: commit, regenerate, or cancel
+- ✅ Interactive review before anything is written: commit, edit the message in a multi-line editor, regenerate, or cancel
 - 🎯 One-time instructions: `/git-commit <instruction>` adjusts format and style for a single generation
-- 🌐 Output language switch (English / Simplified Chinese) and a fully replaceable `prompt`
+- 🌐 Output language switch (English, Simplified Chinese, Japanese, Korean, German, French) and a fully replaceable `prompt`
 - 🧹 Prompt budget management: filters lockfile, binary, and Base64 noise while keeping every file status visible in a structured summary
 - 🔒 Safety first: a repository fingerprint blocks committing unreviewed changes; never pushes, never bypasses hooks
 
@@ -82,7 +82,8 @@ Start Pi inside a Git repository that contains changes, then run:
 Pi shows a Working indicator while the message is being generated. When generation finishes, choose one of the following actions:
 
 - `Commit Changes` — create a local commit with the reviewed message
-- `Regenerate` — collect the changes again and generate a new message
+- `Edit Message` — open a multi-line editor prefilled with the message; the edited message returns to the review dialog before committing
+- `Regenerate` — collect the changes again and generate a new message; manual edits are passed to the model as context
 - `Cancel` — stop without creating a commit
 
 ### One-time instructions
@@ -121,7 +122,7 @@ When `/git-commit` runs, the extension:
 2. Collects staged, unstaged, and untracked changes according to `changeSource`.
 3. Builds a structured change summary and filters noisy lockfiles, binary files, source maps, long Base64 content, and other oversized data.
 4. Generates a commit message with the current session model or a separately configured model without switching the session model.
-5. Displays the generated message for review, regeneration, or cancellation.
+5. Displays the generated message for review. The message can be edited manually, regenerated, committed, or cancelled.
 6. Checks the repository snapshot again before committing. If the repository changed, the commit is cancelled and must be regenerated.
 7. Creates a normal local Git commit while preserving Git hooks.
 
@@ -166,15 +167,15 @@ Only fields that need to override the defaults are required. For example:
 }
 ```
 
-| Field             | Type                    | Default         | Description                                                                                      |
-| ----------------- | ----------------------- | --------------- | ------------------------------------------------------------------------------------------------ |
-| `prompt`          | `string`                | Built-in prompt | Completely replaces the default system prompt and controls message format and writing rules.     |
-| `changeSource`    | `staged \| all \| auto` | `auto`          | Selects the Git changes to analyze and commit.                                                   |
-| `language`        | `en \| zh`              | `en`            | Generates the message in English or Simplified Chinese.                                          |
-| `provider`        | `string \| null`        | `null`          | Provider for the separate generation model. Must be configured together with `model`.            |
-| `model`           | `string \| null`        | `null`          | Model ID for the separate generation model. Must be configured together with `provider`.         |
-| `maxDiffChars`    | `number`                | `60000`         | Character budget for change content sent to the model. Allowed range: 1000–500000.               |
-| `maxOutputTokens` | `number`                | `2048`          | Model output token limit, including reasoning tokens used by some models. Allowed range: 1–4096. |
+| Field             | Type                               | Default         | Description                                                                                                 |
+| ----------------- | ---------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------- |
+| `prompt`          | `string`                           | Built-in prompt | Completely replaces the default system prompt and controls message format and writing rules.                |
+| `changeSource`    | `staged \| all \| auto`            | `auto`          | Selects the Git changes to analyze and commit.                                                              |
+| `language`        | `en \| zh \| ja \| ko \| de \| fr` | `en`            | Output language of the generated message: English, Simplified Chinese, Japanese, Korean, German, or French. |
+| `provider`        | `string \| null`                   | `null`          | Provider for the separate generation model. Must be configured together with `model`.                       |
+| `model`           | `string \| null`                   | `null`          | Model ID for the separate generation model. Must be configured together with `provider`.                    |
+| `maxDiffChars`    | `number`                           | `60000`         | Character budget for change content sent to the model. Allowed range: 1000–500000.                          |
+| `maxOutputTokens` | `number`                           | `2048`          | Model output token limit, including reasoning tokens used by some models. Allowed range: 1–4096.            |
 
 Package defaults are loaded from `config/default.json` first, then the global configuration overrides them, and finally the project-level configuration overrides both:
 
@@ -187,6 +188,8 @@ The project-level file is optional and follows the same format. Fields set there
 ### Output language
 
 The `language` setting only controls the language of the generated commit message. It does not localize dialogs, error messages, or any other output.
+
+Supported values: `en` (English), `zh` (Simplified Chinese), `ja` (Japanese), `ko` (Korean), `de` (German), `fr` (French).
 
 Generate commit messages in English:
 

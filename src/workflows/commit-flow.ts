@@ -46,23 +46,24 @@ export async function runCommitFlow(
       setStatus(ctx, undefined);
     }
 
-    const action = await showCommitReviewDialog(generated, context, ctx);
-    if (action === "cancel") {
+    const review = await showCommitReviewDialog(generated, context, ctx);
+    if (review.action === "cancel") {
       ctx.ui.notify(
         "Cancelled. The Git staging area was not modified and no commit was created.",
         "info",
       );
       return;
     }
-    if (action === "regenerate") {
-      previousMessage = generated.message;
+    if (review.action === "regenerate") {
+      // 使用审阅后的消息（可能已被手动编辑），让重新生成能感知用户的修改意图。
+      previousMessage = review.message;
       continue;
     }
 
     setStatus(ctx, "Creating Git commit…");
     try {
-      const result = await createGitCommit(git, context, generated.message);
-      ctx.ui.notify(`Commit created ${result.hash}\n${generated.message}`, "info");
+      const result = await createGitCommit(git, context, review.message);
+      ctx.ui.notify(`Commit created ${result.hash}\n${review.message}`, "info");
       return;
     } finally {
       setStatus(ctx, undefined);
