@@ -4,6 +4,17 @@
 
 The extension creates local commits only. It never runs `git push`.
 
+## Features
+
+- 🤖 Generates commit messages from staged, unstaged, and untracked changes through a separate LLM call, without switching the session model
+- ✅ Interactive review before anything is written: commit, regenerate, or cancel
+- 🎯 One-time instructions: `/git-commit <instruction>` adjusts format and style for a single generation
+- 🌐 Output language switch (English / Simplified Chinese) and a fully replaceable `systemPrompt`
+- 🧹 Prompt budget management: filters lockfile, binary, and Base64 noise while keeping every file status visible in a structured summary
+- 🔒 Safety first: a repository fingerprint blocks committing unreviewed changes; never pushes, never bypasses hooks
+
+## Requirements
+
 - Node.js >= 22.19.0
 - A working model configuration in Pi
 - Interactive TUI or RPC mode for `/git-commit`
@@ -25,6 +36,12 @@ pi install -l npm:pi-ai-git-commit
 ```
 
 A project-local installation is written to `.pi/settings.json` and is loaded after the project is trusted.
+
+If Pi is already running, reload it after installing:
+
+```text
+/reload
+```
 
 ### Manual install
 
@@ -313,7 +330,21 @@ pi list
 
 ## Local development
 
-See the [local debugging guide](docs/LOCAL_DEBUG.md) for loading and debugging a local checkout.
+Run a local checkout directly from source:
+
+```bash
+git clone https://github.com/xiaoyang33/pi-ai-git-commit.git
+pi --no-extensions -e /path/to/pi-ai-git-commit
+```
+
+Run the full validation pipeline (typecheck, lint, format check, tests, pack check):
+
+```bash
+pnpm install
+pnpm run validate
+```
+
+See the [local debugging guide](https://github.com/xiaoyang33/pi-ai-git-commit/blob/main/docs/LOCAL_DEBUG.md) for isolated-config debugging and TUI log capture.
 
 ## License
 
