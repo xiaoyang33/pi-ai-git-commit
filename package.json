@@ -1,6 +1,6 @@
 {
   "name": "pi-ai-git-commit",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "A Pi extension that generates and reviews Git commit messages through a side-channel LLM call.",
   "keywords": [
     "ai",
@@ -11,10 +11,18 @@
     "pi-extension",
     "pi-package"
   ],
+  "homepage": "https://github.com/xiaoyang33/pi-ai-git-commit#readme",
+  "bugs": {
+    "url": "https://github.com/xiaoyang33/pi-ai-git-commit/issues"
+  },
   "license": "MIT",
+  "author": "lannce <81355146@qq.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xiaoyang33/pi-ai-git-commit.git"
+  },
   "files": [
     "config/**/*.json",
-    "docs/**/*.md",
     "src/**/*.ts",
     "README.md",
     "LICENSE",
