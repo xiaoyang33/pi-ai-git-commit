@@ -81,7 +81,7 @@ export async function generateCommitMessage(
     response = await complete(
       model,
       {
-        systemPrompt: config.systemPrompt,
+        systemPrompt: config.prompt,
         messages: [userMessage],
       },
       {

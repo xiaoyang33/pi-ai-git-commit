@@ -62,11 +62,11 @@ function parseConfigLayer(value: unknown, sourcePath: string): Partial<CommitCon
 
   const parsed: Partial<CommitConfig> = {};
 
-  if ("systemPrompt" in value) {
-    if (typeof value.systemPrompt !== "string" || !value.systemPrompt.trim()) {
-      throw new Error(`Configuration ${sourcePath}: systemPrompt must be a non-empty string.`);
+  if ("prompt" in value) {
+    if (typeof value.prompt !== "string" || !value.prompt.trim()) {
+      throw new Error(`Configuration ${sourcePath}: prompt must be a non-empty string.`);
     }
-    parsed.systemPrompt = value.systemPrompt;
+    parsed.prompt = value.prompt;
   }
 
   if ("changeSource" in value) {
@@ -137,7 +137,7 @@ function parseConfigLayer(value: unknown, sourcePath: string): Partial<CommitCon
 /** 将默认配置层校验为完整配置。 */
 function requireCompleteConfig(value: Partial<CommitConfig>, sourcePath: string): CommitConfig {
   const requiredKeys: Array<keyof CommitConfig> = [
-    "systemPrompt",
+    "prompt",
     "changeSource",
     "language",
     "provider",
@@ -164,9 +164,10 @@ function validateModelSelection(config: CommitConfig): void {
 }
 
 /**
- * 读取包内完整默认值，并用全局 ~/.pi/agent/ai-git-commit.json 覆盖同名字段。
+ * 读取包内完整默认值，随后依次用全局 ~/.pi/agent/ai-git-commit.json 与
+ * 项目级 <projectDir>/.pi/ai-git-commit.json 覆盖同名字段。
  */
-export async function loadCommitConfig(): Promise<CommitConfig> {
+export async function loadCommitConfig(projectDir?: string): Promise<CommitConfig> {
   const defaultLayer = parseConfigLayer(
     await readJsonFile(INTERNAL_CONFIG_PATH),
     INTERNAL_CONFIG_PATH,
@@ -180,6 +181,17 @@ export async function loadCommitConfig(): Promise<CommitConfig> {
       ...config,
       ...parseConfigLayer(globalConfig, globalConfigPath),
     };
+  }
+
+  if (projectDir !== undefined) {
+    const projectConfigPath = join(projectDir, ".pi", CONFIG_FILE_NAME);
+    const projectConfig = await readOptionalJsonFile(projectConfigPath);
+    if (projectConfig !== undefined) {
+      config = {
+        ...config,
+        ...parseConfigLayer(projectConfig, projectConfigPath),
+      };
+    }
   }
 
   validateModelSelection(config);

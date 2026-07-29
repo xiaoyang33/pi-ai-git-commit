@@ -61,11 +61,18 @@ function parseNulList(output: string): string[] {
   return output.split("\0").filter((value) => value.length > 0);
 }
 
+/** 提取文件系统错误的字符串错误码；非文件系统错误返回 undefined。 */
+function getFsErrorCode(error: unknown): string | undefined {
+  if (error instanceof Error && "code" in error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
+}
+
 /** 判断错误是否为文件不存在。 */
 function isMissingFileError(error: unknown): boolean {
-  return (
-    error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT"
-  );
+  return getFsErrorCode(error) === "ENOENT";
 }
 
 /** 将仓库相对路径解析为仓库内的绝对路径。 */
@@ -114,6 +121,11 @@ async function snapshotPath(root: string, path: string): Promise<string> {
   } catch (error) {
     if (isMissingFileError(error)) {
       return `${JSON.stringify(path)}:missing`;
+    }
+    const code = getFsErrorCode(error);
+    if (code !== undefined) {
+      // Windows 上文件可能被编辑器或杀毒软件锁定（EPERM/EBUSY），降级为可重复的标记而不是中断整个命令。
+      return `${JSON.stringify(path)}:unreadable:${code}`;
     }
     throw error;
   }
@@ -273,6 +285,18 @@ async function createUntrackedFileDiff(
           source: "Untracked file",
           path,
           diff: "[Untracked file disappeared during collection]",
+        },
+        truncated: true,
+      };
+    }
+    const code = getFsErrorCode(error);
+    if (code !== undefined) {
+      // 文件被锁定或权限不足时降级为证据行，保留其余文件的收集结果。
+      return {
+        entry: {
+          source: "Untracked file",
+          path,
+          diff: `[Untracked file could not be read (${code}); content was not read]`,
         },
         truncated: true,
       };

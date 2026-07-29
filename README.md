@@ -9,7 +9,7 @@ The extension creates local commits only. It never runs `git push`.
 - 🤖 Generates commit messages from staged, unstaged, and untracked changes through a separate LLM call, without switching the session model
 - ✅ Interactive review before anything is written: commit, regenerate, or cancel
 - 🎯 One-time instructions: `/git-commit <instruction>` adjusts format and style for a single generation
-- 🌐 Output language switch (English / Simplified Chinese) and a fully replaceable `systemPrompt`
+- 🌐 Output language switch (English / Simplified Chinese) and a fully replaceable `prompt`
 - 🧹 Prompt budget management: filters lockfile, binary, and Base64 noise while keeping every file status visible in a structured summary
 - 🔒 Safety first: a repository fingerprint blocks committing unreviewed changes; never pushes, never bypasses hooks
 
@@ -168,7 +168,7 @@ Only fields that need to override the defaults are required. For example:
 
 | Field             | Type                    | Default         | Description                                                                                      |
 | ----------------- | ----------------------- | --------------- | ------------------------------------------------------------------------------------------------ |
-| `systemPrompt`    | `string`                | Built-in prompt | Completely replaces the default system prompt and controls message format and writing rules.     |
+| `prompt`          | `string`                | Built-in prompt | Completely replaces the default system prompt and controls message format and writing rules.     |
 | `changeSource`    | `staged \| all \| auto` | `auto`          | Selects the Git changes to analyze and commit.                                                   |
 | `language`        | `en \| zh`              | `en`            | Generates the message in English or Simplified Chinese.                                          |
 | `provider`        | `string \| null`        | `null`          | Provider for the separate generation model. Must be configured together with `model`.            |
@@ -176,7 +176,13 @@ Only fields that need to override the defaults are required. For example:
 | `maxDiffChars`    | `number`                | `60000`         | Character budget for change content sent to the model. Allowed range: 1000–500000.               |
 | `maxOutputTokens` | `number`                | `2048`          | Model output token limit, including reasoning tokens used by some models. Allowed range: 1–4096. |
 
-Package defaults are loaded from `config/default.json`, then matching fields from the user configuration override them. The extension does not load a project-level `.pi/ai-git-commit.json` file.
+Package defaults are loaded from `config/default.json` first, then the global configuration overrides them, and finally the project-level configuration overrides both:
+
+```text
+<project>/.pi/ai-git-commit.json
+```
+
+The project-level file is optional and follows the same format. Fields set there take precedence over the global configuration, which is useful for per-repository settings such as a different `language` or `changeSource`.
 
 ### Output language
 
@@ -200,12 +206,12 @@ Generate commit messages in Simplified Chinese:
 
 ### Custom message format
 
-`systemPrompt` has final authority over the message format. It completely replaces the built-in prompt and is not restricted by an internal Conventional Commit validator.
+`prompt` has final authority over the message format. It completely replaces the built-in prompt and is not restricted by an internal Conventional Commit validator.
 
 ```json
 {
   "language": "en",
-  "systemPrompt": "Generate one accurate and concise commit message. Use Gitmoji format without a Conventional Commit prefix. Return only the final message."
+  "prompt": "Generate one accurate and concise commit message. Use Gitmoji format without a Conventional Commit prefix. Return only the final message."
 }
 ```
 

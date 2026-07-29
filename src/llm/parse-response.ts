@@ -122,12 +122,12 @@ export function parseCommitCompletionResponse(
   const message = normalizeCommitMessage(raw);
   if (!message) {
     throw new Error(
-      `Model ${context.modelLabel} returned text, but no usable commit message remained after removing common wrappers (${responseSummary}). Adjust systemPrompt or choose another model.`,
+      `Model ${context.modelLabel} returned text, but no usable commit message remained after removing common wrappers (${responseSummary}). Adjust prompt or choose another model.`,
     );
   }
   if (message.includes("\0")) {
     throw new Error(
-      `Model ${context.modelLabel} returned a commit message containing an invalid NUL character. Adjust systemPrompt or choose another model.`,
+      `Model ${context.modelLabel} returned a commit message containing an invalid NUL character. Adjust prompt or choose another model.`,
     );
   }
   return message;

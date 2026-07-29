@@ -9,7 +9,7 @@ export type CommitLanguage = (typeof COMMIT_LANGUAGES)[number];
 export type ResolvedChangeSource = Exclude<ChangeSource, "auto">;
 
 export interface CommitConfig {
-  systemPrompt: string;
+  prompt: string;
   changeSource: ChangeSource;
   language: CommitLanguage;
   provider: string | null;

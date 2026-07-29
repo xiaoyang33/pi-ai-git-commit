@@ -21,7 +21,7 @@ export async function runCommitFlow(
   ctx: ExtensionCommandContext,
   instruction: string,
 ): Promise<void> {
-  const config = await loadCommitConfig();
+  const config = await loadCommitConfig(ctx.cwd);
   const git = new GitClient(pi);
   let previousMessage: string | undefined;
 
