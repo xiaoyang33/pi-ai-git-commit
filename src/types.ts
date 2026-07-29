@@ -1,0 +1,45 @@
+export const CHANGE_SOURCES = ["staged", "all", "auto"] as const;
+
+export type ChangeSource = (typeof CHANGE_SOURCES)[number];
+
+export const COMMIT_LANGUAGES = ["en", "zh"] as const;
+
+export type CommitLanguage = (typeof COMMIT_LANGUAGES)[number];
+
+export type ResolvedChangeSource = Exclude<ChangeSource, "auto">;
+
+export interface CommitConfig {
+  systemPrompt: string;
+  changeSource: ChangeSource;
+  language: CommitLanguage;
+  provider: string | null;
+  model: string | null;
+  maxDiffChars: number;
+  maxOutputTokens: number;
+}
+
+export interface GitChangeContext {
+  root: string;
+  branch: string;
+  requestedSource: ChangeSource;
+  resolvedSource: ResolvedChangeSource;
+  stagedFiles: string[];
+  worktreeFiles: string[];
+  untrackedFiles: string[];
+  promptSummary: string;
+  promptDiff: string;
+  diffTruncated: boolean;
+  fingerprint: string;
+}
+
+export interface GeneratedCommitMessage {
+  message: string;
+  modelLabel: string;
+}
+
+export type CommitReviewAction = "commit" | "regenerate" | "cancel";
+
+export interface GitCommitResult {
+  hash: string;
+  output: string;
+}

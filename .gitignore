@@ -1,0 +1,6 @@
+node_modules/
+.pnpm-store/
+*.tgz
+.DS_Store
+pnpm-debug.log*
+docs
